@@ -502,13 +502,14 @@ export class TransformSession {
     );
     layerCtx.restore();
 
-    // 2. If selection was active, transform the selection mask
+    // 2. If selection was active, transform the selection mask onto an intermediate canvas
     const aabb = this.getAABB();
     if (this.isSelection && selection && this.floatingMask) {
-      const maskCanvas = selection.getMaskCanvas();
-      const maskCtx = maskCanvas.getContext("2d");
+      const nextMaskCanvas = document.createElement("canvas");
+      nextMaskCanvas.width = layer.canvas.width;
+      nextMaskCanvas.height = layer.canvas.height;
+      const maskCtx = nextMaskCanvas.getContext("2d");
       if (maskCtx) {
-        maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
         maskCtx.save();
         maskCtx.translate(
           this.origin.x + this.translation.x,
@@ -524,7 +525,7 @@ export class TransformSession {
         );
         maskCtx.restore();
 
-        selection.setTransformedMask(maskCanvas, aabb);
+        selection.setTransformedMask(nextMaskCanvas, aabb);
       }
     }
 

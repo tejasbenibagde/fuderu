@@ -1,9 +1,11 @@
-export { Canvas } from "./Canvas";
+export { Canvas, type CanvasOptions } from "./Canvas";
 export { Brush } from "./Brush";
-export { Layer } from "./Layer";
+export { Layer, type LayerOptions } from "./Layer";
 export { LayerManager } from "./LayerManager";
 export { Selection } from "./Selection";
 export { TransformSession } from "./Transform";
+export { ClipboardStore } from "./Clipboard";
+export { HistoryManager } from "./HistoryManager";
 export type { CreateLayerOptions, UpdateLayerOptions } from "./LayerManager";
 export * from "./utils";
 export * from "./types";

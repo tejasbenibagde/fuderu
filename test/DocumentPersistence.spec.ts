@@ -297,5 +297,51 @@ describe("Document Persistence API & Schema Migration", () => {
       ]);
       expect(canvasEnv.getPixel(importedLayers[1].canvas, 15, 15)[3]).toBe(0);
     });
+
+    it("cancels active transforms, clears and resizes selection, syncs alphaLock, and emits layer:change on importDocument", async () => {
+      painter.updateLayer(painter.getActiveLayer().id, { alphaLock: true });
+      const exportedDoc = await painter.exportDocument();
+
+      const targetEl = document.createElement("canvas");
+      const target = new Canvas({
+        canvas: targetEl,
+        document: { width: 40, height: 40 },
+      });
+      target.drawRectangle({
+        x: 5,
+        y: 5,
+        width: 15,
+        height: 15,
+        fillColor: "#ff0000",
+        stroke: false,
+      });
+      target.selectRectangle(5, 5, 15, 15);
+      target.beginTransform();
+      expect(target.hasSelection()).toBe(true);
+      expect(target.isTransforming()).toBe(true);
+      expect(target.brush.isAlphaLocked).toBe(false);
+
+      const layerChangeSpy = vi.fn();
+      target.on("layer:change", layerChangeSpy);
+
+      await target.importDocument(exportedDoc);
+
+      expect(target.isTransforming()).toBe(false);
+      expect(target.hasSelection()).toBe(false);
+      expect(target.brush.isAlphaLocked).toBe(true);
+      expect(layerChangeSpy).toHaveBeenCalled();
+      const lastLayerCall = layerChangeSpy.mock.calls.at(-1);
+      expect(lastLayerCall?.[0]).toHaveLength(1);
+      expect(lastLayerCall?.[1]).toBe(target.getActiveLayer().id);
+
+      // Selection buffer matches the new imported dimensions (100x80)
+      target.selectAllSelection();
+      expect(target.getSelectionBounds()).toEqual({
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 80,
+      });
+    });
   });
 });

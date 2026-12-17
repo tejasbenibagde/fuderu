@@ -77,6 +77,88 @@ describe("Clipboard Pipeline (Cut, Copy, Paste across Layers and Documents)", ()
       ClipboardStore.set(fakeData);
       expect(subscriber).toHaveBeenCalledTimes(2);
     });
+
+    it("serializes and deserializes ClipboardData via toBlob() and fromBlob()", async () => {
+      const originalCreateObjectURL = URL.createObjectURL;
+      const originalRevokeObjectURL = URL.revokeObjectURL;
+      const originalImage = globalThis.Image;
+
+      const blobUrlMap = new Map<string, string>();
+      let urlCounter = 0;
+
+      URL.createObjectURL = vi.fn((blob: Blob) => {
+        const key = `blob:fuderu-${++urlCounter}`;
+        void blob.text().then((txt) => {
+          blobUrlMap.set(key, txt);
+        });
+        return key;
+      });
+      URL.revokeObjectURL = vi.fn();
+
+      globalThis.Image = class MockBlobImage {
+        public onload: (() => void) | null = null;
+        public onerror: ((err: unknown) => void) | null = null;
+        public width = 0;
+        public height = 0;
+        public naturalWidth = 0;
+        public naturalHeight = 0;
+        private _src = "";
+
+        get src() {
+          return this._src;
+        }
+        set src(val: string) {
+          this._src = val;
+          setTimeout(() => {
+            const dataUrl = blobUrlMap.get(val) ?? val;
+            const snap = canvasEnv.encodedSnapshots.get(dataUrl);
+            if (snap) {
+              this._src = dataUrl;
+              this.width = snap.width;
+              this.height = snap.height;
+              this.naturalWidth = snap.width;
+              this.naturalHeight = snap.height;
+            }
+            this.onload?.();
+          }, 0);
+        }
+      } as unknown as typeof Image;
+
+      try {
+        const srcCanvas = document.createElement("canvas");
+        srcCanvas.width = 4;
+        srcCanvas.height = 4;
+        const srcCtx = srcCanvas.getContext("2d")!;
+        srcCtx.fillStyle = "#12ab34";
+        srcCtx.fillRect(0, 0, 4, 4);
+        const imageData = srcCtx.getImageData(0, 0, 4, 4);
+
+        const blob = await ClipboardStore.toBlob({
+          width: 4,
+          height: 4,
+          x: 0,
+          y: 0,
+          imageData,
+          timestamp: Date.now(),
+        });
+        expect(blob).not.toBeNull();
+
+        const decoded = await ClipboardStore.fromBlob(blob!, 15, 25);
+        expect(decoded).not.toBeNull();
+        expect(decoded!.width).toBe(4);
+        expect(decoded!.height).toBe(4);
+        expect(decoded!.x).toBe(15);
+        expect(decoded!.y).toBe(25);
+        expect(Array.from(decoded!.imageData.data.slice(0, 4))).toEqual([
+          0x12, 0xab, 0x34, 255,
+        ]);
+        expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+      } finally {
+        URL.createObjectURL = originalCreateObjectURL;
+        URL.revokeObjectURL = originalRevokeObjectURL;
+        globalThis.Image = originalImage;
+      }
+    });
   });
 
   describe("Canvas Copy & Cut Operations", () => {
@@ -335,6 +417,125 @@ describe("Clipboard Pipeline (Cut, Copy, Paste across Layers and Documents)", ()
       });
     });
 
+    it("writes and reads PNG blobs cleanly through copyToSystemClipboard and pasteFromSystemClipboard", async () => {
+      const originalCreateObjectURL = URL.createObjectURL;
+      const originalRevokeObjectURL = URL.revokeObjectURL;
+      const originalImage = globalThis.Image;
+      const originalClipboard = navigator.clipboard;
+      const originalClipboardItem = (globalThis as { ClipboardItem?: unknown })
+        .ClipboardItem;
+
+      const blobUrlMap = new Map<string, string>();
+      let urlCounter = 0;
+
+      URL.createObjectURL = vi.fn((blob: Blob) => {
+        const key = `blob:sys-${++urlCounter}`;
+        void blob.text().then((txt) => {
+          blobUrlMap.set(key, txt);
+        });
+        return key;
+      });
+      URL.revokeObjectURL = vi.fn();
+
+      globalThis.Image = class MockSysImage {
+        public onload: (() => void) | null = null;
+        public onerror: ((err: unknown) => void) | null = null;
+        public width = 0;
+        public height = 0;
+        public naturalWidth = 0;
+        public naturalHeight = 0;
+        private _src = "";
+
+        get src() {
+          return this._src;
+        }
+        set src(val: string) {
+          this._src = val;
+          setTimeout(() => {
+            const dataUrl = blobUrlMap.get(val) ?? val;
+            const snap = canvasEnv.encodedSnapshots.get(dataUrl);
+            if (snap) {
+              this._src = dataUrl;
+              this.width = snap.width;
+              this.height = snap.height;
+              this.naturalWidth = snap.width;
+              this.naturalHeight = snap.height;
+            }
+            this.onload?.();
+          }, 0);
+        }
+      } as unknown as typeof Image;
+
+      let writtenItems: Array<{
+        types: string[];
+        getType: (t: string) => Promise<Blob>;
+      }> = [];
+      class MockClipboardItem {
+        private items: Record<string, Blob>;
+        public types: string[];
+        constructor(items: Record<string, Blob>) {
+          this.items = items;
+          this.types = Object.keys(items);
+        }
+        async getType(type: string): Promise<Blob> {
+          return this.items[type];
+        }
+      }
+
+      Object.defineProperty(globalThis, "ClipboardItem", {
+        value: MockClipboardItem,
+        configurable: true,
+      });
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          write: vi.fn(async (items: typeof writtenItems) => {
+            writtenItems = items;
+          }),
+          read: vi.fn(async () => writtenItems),
+        },
+        configurable: true,
+      });
+
+      try {
+        // Blank layer copy returns false
+        expect(await canvas.copyToSystemClipboard()).toBe(false);
+
+        canvas.getActiveLayer().ctx.fillStyle = "#ff8800";
+        canvas.getActiveLayer().ctx.fillRect(5, 5, 16, 16);
+
+        const wrote = await canvas.copyToSystemClipboard();
+        expect(wrote).toBe(true);
+        expect(writtenItems).toHaveLength(1);
+        expect(canvas.hasClipboard()).toBe(true);
+
+        // Clear internal store so pasteFromSystemClipboard must decode from system clipboard
+        canvas.clearClipboard();
+        expect(canvas.hasClipboard()).toBe(false);
+
+        const pasted = await canvas.pasteFromSystemClipboard({ x: 50, y: 50 });
+        expect(pasted).toEqual({
+          layerId: canvas.getActiveLayer().id,
+          x: 50,
+          y: 50,
+          width: 16,
+          height: 16,
+        });
+        expect(canvas.getColorAt(58, 58, "activeLayer").hex).toBe("#ff8800");
+      } finally {
+        URL.createObjectURL = originalCreateObjectURL;
+        URL.revokeObjectURL = originalRevokeObjectURL;
+        globalThis.Image = originalImage;
+        Object.defineProperty(navigator, "clipboard", {
+          value: originalClipboard,
+          configurable: true,
+        });
+        Object.defineProperty(globalThis, "ClipboardItem", {
+          value: originalClipboardItem,
+          configurable: true,
+        });
+      }
+    });
+
     it("replays recorded copy and paste actions and reproduces pixels on target canvas", async () => {
       const srcLayer = canvas.createLayer({ id: "src-layer", name: "Source" });
       canvas.setActiveLayer(srcLayer.id);
@@ -363,7 +564,7 @@ describe("Clipboard Pipeline (Cut, Copy, Paste across Layers and Documents)", ()
       await replayCanvas.replay(log);
 
       expect(replayCanvas.getActionLog()).toHaveLength(0);
-      expect(replayCanvas.getLayers()).toHaveLength(4);
+      expect(replayCanvas.getLayers()).toHaveLength(3);
       expect(replayCanvas.getActiveLayer().name).toBe("Decal");
       expect(replayCanvas.getColorAt(70, 70, "activeLayer").hex).toBe(
         "#123456",

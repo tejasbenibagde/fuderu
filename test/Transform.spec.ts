@@ -112,6 +112,7 @@ describe("Transformation System & Floating Transform Bounds", () => {
         height: 30,
       });
       expect(selection.containsPoint(40, 40)).toBe(false);
+      expect(selection.containsPoint(70, 40)).toBe(true);
 
       // beforeData and afterData actually differ and contain the expected region pixels
       expect(res.patchBounds).toEqual({ x: 30, y: 30, width: 60, height: 30 });
@@ -193,6 +194,67 @@ describe("Transformation System & Floating Transform Bounds", () => {
         0x11, 0x22, 0x33, 255,
       ]);
       expect(canvasEnv.getPixel(layer.canvas, 45, 45)).toEqual([0, 0, 0, 0]);
+
+      // Calling cancel() when already inactive is a safe no-op
+      session.cancel(layer);
+      expect(session.isActive()).toBe(false);
+    });
+
+    it("supports incremental rotation, scaling, applyOptions, render with handles, and snapshots", () => {
+      const layer = new Layer({ id: "l1", width: 120, height: 120 });
+      layer.ctx.fillStyle = "#ff0000";
+      layer.ctx.fillRect(20, 20, 40, 20);
+
+      const session = new TransformSession(layer);
+      session.setTranslation(5, 10);
+      session.rotate(Math.PI / 4);
+      session.scaleBy(2, 0.5);
+      expect(session.scale).toEqual({ x: 2, y: 0.5 });
+
+      session.setScale(1.5, 1.5);
+      expect(session.scale).toEqual({ x: 1.5, y: 1.5 });
+
+      session.flipHorizontal();
+      expect(session.scale.x).toBe(-1.5);
+
+      session.applyOptions({
+        translation: { x: 12, y: -4 },
+        rotation: 0,
+        scale: { x: 1, y: 2 },
+        origin: { x: 40, y: 30 },
+        flipX: true,
+        flipY: true,
+      });
+      expect(session.translation).toEqual({ x: 12, y: -4 });
+      expect(session.rotation).toBe(0);
+      expect(session.scale).toEqual({ x: -1, y: -2 });
+      expect(session.origin).toEqual({ x: 40, y: 30 });
+
+      const previewCanvas = document.createElement("canvas");
+      previewCanvas.width = 120;
+      previewCanvas.height = 120;
+      const previewCtx = previewCanvas.getContext("2d")!;
+      session.render(previewCtx, true, {
+        handleSize: 6,
+        rotatorDistance: 18,
+        showPivot: true,
+      });
+      expect(
+        canvasEnv.countNonTransparentPixels(previewCanvas),
+      ).toBeGreaterThan(0);
+
+      const snapshot = session.getSnapshot();
+      expect(Object.isFrozen(snapshot)).toBe(true);
+      expect(snapshot.active).toBe(true);
+      expect(snapshot.layerId).toBe("l1");
+      expect(snapshot.corners).toHaveLength(4);
+
+      session.commit(layer);
+      const afterCommitCanvas = document.createElement("canvas");
+      afterCommitCanvas.width = 120;
+      afterCommitCanvas.height = 120;
+      session.render(afterCommitCanvas.getContext("2d")!, true);
+      expect(canvasEnv.countNonTransparentPixels(afterCommitCanvas)).toBe(0);
     });
   });
 
@@ -351,6 +413,52 @@ describe("Transformation System & Floating Transform Bounds", () => {
       expect(doc.layers[0].dataUrl).toContain("data:image/png");
 
       canvas.destroy();
+      expect(canvas.isTransforming()).toBe(false);
+    });
+
+    it("supports transform, flipHorizontal, flipVertical, rotate, scale, and renderTransformBox on Canvas", () => {
+      canvas.drawRectangle({
+        x: 20,
+        y: 20,
+        width: 20,
+        height: 40,
+        fillColor: "#ff0000",
+        stroke: false,
+      });
+
+      // One-shot helpers auto-begin and commit
+      canvas.scale(1.5, 1.5);
+      canvas.rotate(Math.PI / 2);
+      canvas.flipHorizontal();
+      canvas.flipVertical();
+      canvas.transform({ translation: { x: 10, y: 5 } });
+      expect(canvas.isTransforming()).toBe(false);
+      expect(canvas.getTransformSession()).toBeNull();
+
+      // Interactive session helpers emit transform:change without committing
+      const changeSpy = vi.fn();
+      canvas.on("transform:change", changeSpy);
+
+      const session = canvas.beginTransform();
+      expect(canvas.getTransformSession()).toBe(session);
+
+      canvas.translate(5, 0);
+      canvas.rotate(0.25);
+      canvas.scale(0.8, 0.8);
+      canvas.flipHorizontal();
+      canvas.flipVertical();
+      canvas.transform({ rotation: 0 });
+      expect(changeSpy).toHaveBeenCalledTimes(6);
+      expect(canvas.isTransforming()).toBe(true);
+
+      const overlay = document.createElement("canvas");
+      overlay.width = 120;
+      overlay.height = 120;
+      const overlayCtx = overlay.getContext("2d")!;
+      canvas.renderTransformBox(overlayCtx);
+      expect(canvasEnv.countNonTransparentPixels(overlay)).toBeGreaterThan(0);
+
+      canvas.commitTransform();
       expect(canvas.isTransforming()).toBe(false);
     });
   });

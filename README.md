@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  Stable 1.5.3 canvas drawing engine for the web.
+  Stable 1.5.4 canvas drawing engine for the web.
 </p>
 
 <p align="center">
@@ -38,9 +38,16 @@
 
 ## Release Focus
 
-For Fuderu 1.5.3, the engine improves replay reliability across canvases, eliminates vanishing strokes on replay, ensures replayed strokes and single-point taps finish rendering before commit, preserves base layer identities across resets, and adds an artwork reset API that preserves the action log.
+For Fuderu 1.5.4, the engine resolves transform selection mask persistence, synchronizes selection/transform/alpha-lock state cleanly during `importDocument()`, adds active-layer replay fallbacks for clipboard and transform actions without double-creating pasted layers, fixes npm `"exports"` `"types"` ordering, and exports `ClipboardStore`, `HistoryManager`, `CanvasOptions`, and `LayerOptions` from the root entry point.
 
 ## Releases
+
+### 1.5.4
+
+- **Transform Selection Mask Fix**: `TransformSession.commit()` renders transformed selection masks onto an intermediate canvas and `Selection.setTransformedMask()` guards against self-copying so selection masks remain active after commit.
+- **Document Import State Sync**: `canvas.importDocument()` cancels active transforms, clears and resizes selections to imported bounds, and syncs `brush.isAlphaLocked` with the restored active layer.
+- **Action Replay Symmetry**: `replayAction()` falls back to the active layer for `"copy"`, `"cut"`, and `"transform"` (skipping locked layers), and `"paste"` with `createLayer: true` no longer duplicates the created layer on replay.
+- **Package Exports & TypeScript DX**: Ordered `"types"` ahead of `"default"` in `package.json` `"exports"` and exported `ClipboardStore`, `HistoryManager`, `CanvasOptions`, and `LayerOptions` from `fuderu`.
 
 ### 1.5.3
 
@@ -233,7 +240,7 @@ brush.useModule(
 
 ## Status
 
-Fuderu 1.5.3 is the current stable release, providing a complete canvas engine with reliable serializable action replay, artwork reset support, layer controls (including Alpha Lock and Layer Lock), native raster commands, multi-pointer gesture safety, state events, document persistence with lock state serialization, pressure sensitivity, and extensible brush modules.
+Fuderu 1.5.4 is the current stable release, providing a complete canvas engine with reliable serializable action replay, selection & floating transform pipelines, cross-document clipboard transfer, artwork reset support, layer controls (including Alpha Lock and Layer Lock), native raster commands, multi-pointer gesture safety, state events, document persistence with lock state serialization, pressure sensitivity, and extensible brush modules.
 
 The library is fully verified with robust unit testing via Vitest, browser-style canvas rendering tests, and various local playground environments across multiple web frameworks.
 

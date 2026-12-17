@@ -1307,6 +1307,18 @@ export class Canvas implements HistoryContext {
       loadedLayers.push(layer);
     }
 
+    if (this.transformSession) {
+      if (this.transformSession.isActive()) {
+        try {
+          const tLayer = this.getLayerById(this.transformSession.layerId);
+          if (tLayer) this.transformSession.cancel(tLayer);
+        } catch {
+          // ignore
+        }
+      }
+      this.transformSession = null;
+    }
+
     this.documentWidth = document.width;
     this.documentHeight = document.height;
 
@@ -1316,8 +1328,16 @@ export class Canvas implements HistoryContext {
     const ctx = this.canvas.getContext("2d");
     if (ctx) ctx.setTransform(1, 0, 0, 1, 0, 0);
 
+    this.selection.resize(document.width, document.height);
+    if (this.selection.isActive()) {
+      this.selection.clear();
+    }
+
     this.layers.replaceAllLayers(loadedLayers, document.activeLayerId);
-    this.brush.loadContext(this.layers.getActive().canvas);
+    const activeLayer = this.layers.getActive();
+    this.brush.loadContext(activeLayer.canvas);
+    this.brush.isAlphaLocked = activeLayer.alphaLock;
+    this.brush.setSelectionMask(null);
     this.history.clear();
     this.cacheBelowValid = false;
     this.renderLayers();
@@ -2213,8 +2233,9 @@ export class Canvas implements HistoryContext {
           break;
         }
         case "transform": {
-          const layer = this.getLayerById(action.layerId);
-          if (layer) {
+          const layer =
+            this.getLayerById(action.layerId) ?? this.layers.getActive();
+          if (layer && !layer.locked) {
             this.setActiveLayer(layer.id);
             const session = new TransformSession(
               layer,
@@ -2230,11 +2251,19 @@ export class Canvas implements HistoryContext {
           break;
         }
         case "copy": {
-          this.copy({ layerId: action.layerId });
+          const layer =
+            this.getLayerById(action.layerId) ?? this.layers.getActive();
+          if (layer) {
+            this.copy({ layerId: layer.id });
+          }
           break;
         }
         case "cut": {
-          this.cut({ layerId: action.layerId });
+          const layer =
+            this.getLayerById(action.layerId) ?? this.layers.getActive();
+          if (layer && !layer.locked) {
+            this.cut({ layerId: layer.id });
+          }
           break;
         }
         case "paste": {
@@ -2873,7 +2902,7 @@ export class Canvas implements HistoryContext {
       targetLayerId: targetLayer.id,
       x: dstX,
       y: dstY,
-      createLayer: options?.createLayer,
+      createLayer: false,
       newLayerName: options?.newLayerName,
       asSelection: options?.asSelection,
       asTransform: options?.asTransform,

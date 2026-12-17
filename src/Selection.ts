@@ -419,8 +419,10 @@ export class Selection {
     newBounds: SelectionBounds,
   ): void {
     this.maskDataCache = null;
-    this.maskCtx.clearRect(0, 0, this.width, this.height);
-    this.maskCtx.drawImage(newMaskCanvas, 0, 0);
+    if (newMaskCanvas !== this.maskCanvas) {
+      this.maskCtx.clearRect(0, 0, this.width, this.height);
+      this.maskCtx.drawImage(newMaskCanvas, 0, 0);
+    }
     this._active = newBounds.width > 0 && newBounds.height > 0;
     this._bounds = this._active ? { ...newBounds } : null;
     this._lastShape = this._active ? { type: "custom" } : null;

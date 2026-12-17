@@ -4,6 +4,21 @@ All notable changes to the **fuderu** drawing library will be documented in this
 
 ---
 
+## [1.5.4] - 2026-12-17
+
+- **Transform Selection Mask Fix**:
+  - Updated `TransformSession.commit()` to render `floatingMask` onto an intermediate canvas before passing it to `Selection.setTransformedMask()`, and guarded `Selection.setTransformedMask()` against self-copy wipes when the incoming canvas matches `maskCanvas`, preserving transformed selection masks after commit.
+- **Document Import State Sync**:
+  - Updated `Canvas.importDocument()` to cancel any active `TransformSession`, resize `Selection` to the imported document dimensions and clear stale selections, reset `brush.setSelectionMask(null)`, and synchronize `brush.isAlphaLocked` with the restored active layer without emitting duplicate `"layer:change"` events.
+- **Action Replay Symmetry & Paste Deduplication**:
+  - Added active-layer fallbacks (with locked-layer guards on mutating actions) for `"transform"`, `"copy"`, and `"cut"` in `Canvas.replayAction()`.
+  - Updated `Canvas.paste()` to record `createLayer: false` on the logged `"paste"` action when `createLayer: true` was already handled by `createLayer()`, preventing duplicate layers on replay.
+- **Package Exports & TypeScript DX**:
+  - Reordered `"types"` before `"default"` in `package.json` `"exports"` conditions (`import` and `require`) to eliminate bundler TypeScript condition warnings.
+  - Exported `ClipboardStore`, `HistoryManager`, `type CanvasOptions`, and `type LayerOptions` directly from `src/index.ts`.
+- **Test Coverage Expansion**:
+  - Expanded unit and integration tests across `Transform.spec.ts`, `Clipboard.spec.ts` (`toBlob`/`fromBlob` and system clipboard flows), `DocumentPersistence.spec.ts`, and `ActionReplay.spec.ts` (**28 test files / 199 tests**, `91.25%` V8 statement coverage).
+
 ## [1.5.3] - 2026-10-25
 
 - **Reliable Action Replay & Vanishing Stroke Fix**:

@@ -92,8 +92,10 @@ socket.on("remote_canvas_action", async (action) => {
 
 ---
 
-## 4. Replay Reliability Guarantees (v1.5.3)
+## 4. Replay Reliability Guarantees (v1.5.3+)
 
 - **Preserved Base Layer ID**: `resetArtwork()` resets layers while retaining the canvas's original base layer ID (`initialBaseLayerId`), preventing ID mismatches when replaying strokes.
 - **Synchronous Point Draining**: `Brush.flush()` is automatically awaited during stroke replay, ensuring all points and single-dot taps render completely before proceeding.
-- **Mismatched Layer Fallback**: If an action specifies a layer ID that does not exist on the canvas, the action automatically falls back to `canvas.getActiveLayer()` instead of being discarded.
+- **Mismatched Layer Fallback**: If a stroke, shape, fill, transform, or clipboard (`copy`/`cut`) action specifies a layer ID that does not exist on the canvas, the action automatically falls back to `canvas.getActiveLayer()` (skipping locked layers for mutating commands).
+- **Deduplicated Layer Creation on Paste**: Calling `paste({ createLayer: true })` records the layer creation separately and marks the `"paste"` entry cleanly so playback creates the target layer once.
+- **Layer Merge & Flatten Replay (v1.6.0)**: `"mergeLayerDown"`, `"mergeVisible"`, and `"flatten"` actions record cleanly and respect layer lock guards during replay.

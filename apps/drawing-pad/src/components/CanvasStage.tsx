@@ -473,19 +473,25 @@ export function CanvasStage({
     <main className="relative flex-1 min-w-0 bg-slate-950 flex flex-col overflow-hidden">
       {/* Optional contextual Transform action bar */}
       {isTransforming && (
-        <div className="border-b border-slate-800 bg-slate-900/95 px-4 py-2 flex items-center justify-between gap-4 text-xs">
+        <div
+          data-testid="transform-bar"
+          className="border-b border-slate-800 bg-slate-900/95 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
           <span className="font-medium text-slate-200">
-            Active Transform Session — drag inside box to move, handles to
-            scale/rotate
+            <span className="hidden sm:inline">
+              Active Transform Session — drag inside box to move, handles to
+              scale/rotate
+            </span>
+            <span className="sm:hidden">Transform Session</span>
           </span>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => {
                 engineRef.current?.rotate(Math.PI / 12);
                 onSync();
               }}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1 text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1.5 sm:py-1 text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0 touch-manipulation"
             >
               <RotateCw className="h-3.5 w-3.5" />
               <span>+15°</span>
@@ -496,7 +502,7 @@ export function CanvasStage({
                 engineRef.current?.flipHorizontal();
                 onSync();
               }}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1 text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1.5 sm:py-1 text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0 touch-manipulation"
             >
               <FlipHorizontal2 className="h-3.5 w-3.5" />
               <span>Flip H</span>
@@ -507,7 +513,7 @@ export function CanvasStage({
                 engineRef.current?.flipVertical();
                 onSync();
               }}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1 text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1.5 sm:py-1 text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0 touch-manipulation"
             >
               <FlipVertical2 className="h-3.5 w-3.5" />
               <span>Flip V</span>
@@ -517,9 +523,10 @@ export function CanvasStage({
               onClick={() => {
                 engineRef.current?.cancelTransform();
                 onSelectTool("brush");
+                onShowNotice("info", "Cancelled active transform session.");
                 onSync();
               }}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1 text-slate-300 hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1.5 sm:py-1 text-slate-300 hover:bg-slate-800 whitespace-nowrap shrink-0 touch-manipulation"
             >
               <X className="h-3.5 w-3.5" />
               <span>Cancel</span>
@@ -529,9 +536,10 @@ export function CanvasStage({
               onClick={() => {
                 engineRef.current?.commitTransform();
                 onSelectTool("brush");
+                onShowNotice("info", "Applied active transform.");
                 onSync();
               }}
-              className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 font-medium text-white hover:bg-blue-500 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 sm:py-1 font-medium text-white hover:bg-blue-500 whitespace-nowrap shrink-0 touch-manipulation"
             >
               <Check className="h-3.5 w-3.5" />
               <span>Apply</span>
@@ -542,7 +550,7 @@ export function CanvasStage({
 
       {/* Centered scrollable stage */}
       <div
-        className="flex-1 overflow-auto flex items-center justify-center p-8"
+        className="flex-1 overflow-auto flex items-center justify-center p-4 sm:p-8"
         onPointerMove={(e) => {
           if (overlayRef.current) {
             const coords = toCanvasCoords(e.clientX, e.clientY);

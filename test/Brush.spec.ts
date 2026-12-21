@@ -71,6 +71,7 @@ describe("Brush", () => {
         roundness: 1,
         spacing: 0.12,
         eraser: false,
+        stabilizer: 0,
       });
 
       brush.loadConfig({ color: "#00ff00", eraser: true });
@@ -91,6 +92,7 @@ describe("Brush", () => {
         roundness: 0.6,
         spacing: 0.2,
         eraser: false,
+        stabilizer: 0,
       };
       brush.bindConfig(external);
       expect(brush.config).toBe(external);
@@ -382,6 +384,51 @@ describe("Brush", () => {
       expect(module.onEndStroke).toHaveBeenCalledTimes(1);
       expect(brush.removeModule(id)).toBe(true);
       expect(brush.removeModule(id)).toBe(false);
+    });
+
+    it("smooths jittery input when stabilizer is enabled, clamps to [0,1], and resets between strokes", () => {
+      const brushRaw = new Brush(createCanvas(200, 200), {
+        size: 10,
+        spacing: 0.2,
+        stabilizer: 0,
+      });
+      const brushSmooth = new Brush(createCanvas(200, 200), {
+        size: 10,
+        spacing: 0.2,
+        stabilizer: 1.5, // clamps to 1
+      });
+      expect(brushSmooth.config.stabilizer).toBe(1);
+
+      brushSmooth.loadConfig({ stabilizer: -0.5 });
+      expect(brushSmooth.config.stabilizer).toBe(0);
+
+      brushSmooth.loadConfig({ stabilizer: 0.8 });
+      expect(brushSmooth.config.stabilizer).toBe(0.8);
+
+      const jitterPoints: Array<[number, number]> = [
+        [0, 50],
+        [40, 50],
+        [80, 120],
+      ];
+      for (const [x, y] of jitterPoints) {
+        brushRaw.putPoint(x, y, 1);
+        brushSmooth.putPoint(x, y, 1);
+      }
+
+      const rawPre = getInternalBrush(brushRaw).prePoint!;
+      const smoothPre = getInternalBrush(brushSmooth).prePoint!;
+      // Stabilized point lags smoothly toward y=120 instead of jumping fully
+      expect(smoothPre.y).toBeLessThan(rawPre.y);
+      expect(smoothPre.y).toBeGreaterThan(50);
+
+      // Finalizing resets stabilized state for the next stroke
+      brushSmooth.finalizeStroke();
+      brushSmooth.putPoint(150, 10, 1);
+      expect(getInternalBrush(brushSmooth).prePoint).toEqual({
+        x: 150,
+        y: 10,
+        pressure: 1,
+      });
     });
   });
 });

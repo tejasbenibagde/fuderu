@@ -64,7 +64,12 @@ export function useFuderuCanvas(
     useState<StudioShapeOptions>(INITIAL_SHAPE);
   const [activeTool, setActiveTool] = useState<StudioTool>("brush");
   const [selectionMode, setSelectionMode] = useState<SelectionMode>("replace");
-  const [zoom, setZoom] = useState<number>(0.65);
+  const [zoom, setZoom] = useState<number>(() => {
+    if (typeof window === "undefined") return 0.65;
+    if (window.innerWidth < 640) return 0.3;
+    if (window.innerWidth < 1024) return 0.5;
+    return 0.65;
+  });
   const [actionCount, setActionCount] = useState<number>(0);
   const [isReplaying, setIsReplaying] = useState<boolean>(false);
   const [replayProgress, setReplayProgress] = useState<number>(0);
@@ -245,6 +250,24 @@ export function useFuderuCanvas(
     [showNotice],
   );
 
+  const cancelTransformSession = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine || !engine.isTransforming()) return;
+    engine.cancelTransform();
+    setActiveTool("brush");
+    syncFromEngine(engine);
+    showNotice("info", "Cancelled active transform session.");
+  }, [showNotice, syncFromEngine]);
+
+  const commitTransformSession = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine || !engine.isTransforming()) return;
+    engine.commitTransform();
+    setActiveTool("brush");
+    syncFromEngine(engine);
+    showNotice("info", "Applied active transform.");
+  }, [showNotice, syncFromEngine]);
+
   const selectTool = useCallback(
     (tool: StudioTool) => {
       const engine = engineRef.current;
@@ -261,6 +284,7 @@ export function useFuderuCanvas(
         }
       } else if (tool !== "transform" && engine && engine.isTransforming()) {
         engine.commitTransform();
+        showNotice("info", "Applied active transform.");
       }
       setActiveTool(tool);
     },
@@ -364,8 +388,17 @@ export function useFuderuCanvas(
   );
 
   const undo = useCallback(() => {
-    runGuarded((engine) => engine.undo());
-  }, [runGuarded]);
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (engine.isTransforming()) {
+      engine.cancelTransform();
+      setActiveTool("brush");
+      syncFromEngine(engine);
+      showNotice("info", "Cancelled active transform session.");
+      return;
+    }
+    runGuarded((eng) => eng.undo());
+  }, [runGuarded, showNotice, syncFromEngine]);
 
   const redo = useCallback(() => {
     runGuarded((engine) => engine.redo());
@@ -550,6 +583,8 @@ export function useFuderuCanvas(
     deleteLayer,
     undo,
     redo,
+    cancelTransformSession,
+    commitTransformSession,
     clearActiveLayer,
     resetArtwork,
     resizeDocument,

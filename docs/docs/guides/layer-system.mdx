@@ -48,8 +48,10 @@ All layer operations are invoked directly on the `Canvas` instance:
 | `painter.updateLayer(layerId, options)`   | Updates properties (opacity, blend mode, visibility, locks).  |
 | `painter.deleteLayer(layerId)`            | Removes a layer. (Cannot delete the last remaining layer).    |
 | `painter.duplicateLayer(layerId)`         | Clones a layer and all its raster pixels.                     |
-| `painter.reorderLayer(layerId, newIndex)` | Moves a layer up or down in the rendering stack.              |
-| `painter.mergeLayerDown(layerId)`         | Merges a layer with the one directly beneath it.              |
+| `painter.moveLayer(layerId, targetIndex)` | Moves a layer up or down in the rendering stack.              |
+| `painter.mergeDown(layerId?)`             | Merges a layer (or active layer) down into the layer beneath. |
+| `painter.mergeVisible()`                  | Merges visible layers while keeping hidden layers intact.     |
+| `painter.flatten(backgroundColor?)`       | Flattens visible layers into one `"Background"` layer.        |
 
 ---
 

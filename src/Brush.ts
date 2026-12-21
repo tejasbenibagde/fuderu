@@ -36,6 +36,7 @@ const defaultBasicConfig: BrushBasicConfig = {
   roundness: 1.0,
   spacing: 0.12,
   eraser: false,
+  stabilizer: 0,
 };
 
 /**
@@ -76,6 +77,7 @@ export class Brush {
 
   private prePoint?: PurePoint;
   private prePrePoint?: PurePoint;
+  private stabilizedPoint?: { x: number; y: number };
 
   private isRender: boolean = false;
 
@@ -172,6 +174,9 @@ export class Brush {
       this.config.eraser = config.eraser;
       this.isEraser = config.eraser;
     }
+    if (config.stabilizer != null) {
+      this.config.stabilizer = this.clamp01(config.stabilizer);
+    }
     if (config.rotation != null) this.config.rotation = config.rotation;
   }
 
@@ -251,14 +256,32 @@ export class Brush {
    */
   putPoint(x: number, y: number, pressure: number) {
     if (!this.prePoint) {
+      this.stabilizedPoint = { x, y };
       this.prePrePoint = undefined;
       this.prePoint = { x, y, pressure };
       return;
     }
 
+    const stabilizerStrength = this.clamp01(this.config.stabilizer ?? 0);
+    let inputX = x;
+    let inputY = y;
+
+    if (stabilizerStrength > 0) {
+      if (!this.stabilizedPoint) {
+        this.stabilizedPoint = { x: this.prePoint.x, y: this.prePoint.y };
+      }
+      // Exponential moving average: 0 = raw pointer, 1 = strongest smoothing (alpha = 0.1)
+      const alpha = 1 - stabilizerStrength * 0.9;
+      inputX = this.stabilizedPoint.x + (x - this.stabilizedPoint.x) * alpha;
+      inputY = this.stabilizedPoint.y + (y - this.stabilizedPoint.y) * alpha;
+      this.stabilizedPoint = { x: inputX, y: inputY };
+    } else {
+      this.stabilizedPoint = { x, y };
+    }
+
     if (!this.prePrePoint) {
       this.prePrePoint = this.prePoint;
-      const nextPoint: PurePoint = { x, y, pressure };
+      const nextPoint: PurePoint = { x: inputX, y: inputY, pressure };
 
       this.processPoint(
         this.prePoint.x,
@@ -271,7 +294,7 @@ export class Brush {
       return;
     }
 
-    const p1: PurePoint = { x, y, pressure };
+    const p1: PurePoint = { x: inputX, y: inputY, pressure };
     const p2: PurePoint = this.prePoint;
     const p3: PurePoint = this.prePrePoint || p2;
 
@@ -482,6 +505,7 @@ export class Brush {
 
     this.prePoint = void 0;
     this.prePrePoint = void 0;
+    this.stabilizedPoint = void 0;
     this.previousRotationAngle = 0;
     this.lastProcessedPointForRotation = undefined;
     this._pendingFirstPointIndex = undefined;
@@ -613,6 +637,7 @@ export class Brush {
     this.points = [];
     this.prePoint = void 0;
     this.prePrePoint = void 0;
+    this.stabilizedPoint = void 0;
     this.previousRotationAngle = 0;
     this.lastProcessedPointForRotation = undefined;
     this._pendingFirstPointIndex = undefined;

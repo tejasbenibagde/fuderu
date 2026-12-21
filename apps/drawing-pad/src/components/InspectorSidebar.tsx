@@ -14,6 +14,7 @@ import {
   Shield,
   Trash2,
   Unlock,
+  X,
 } from "lucide-react";
 import {
   BLEND_MODES,
@@ -65,6 +66,7 @@ interface InspectorSidebarProps {
   onCut: () => void;
   onPaste: () => void;
   onResizeDocument: (width: number, height: number) => void;
+  onCloseMobile?: () => void;
 }
 
 function LayerThumbnail({ layer, tick }: { layer: Layer; tick: number }) {
@@ -131,6 +133,7 @@ export function InspectorSidebar({
   onCut,
   onPaste,
   onResizeDocument,
+  onCloseMobile,
 }: InspectorSidebarProps) {
   const [tab, setTab] = useState<InspectorTab>("brush");
   const [editingLayerId, setEditingLayerId] = useState<string | null>(null);
@@ -141,16 +144,16 @@ export function InspectorSidebar({
   const orderedLayers = [...layers].reverse();
 
   return (
-    <aside className="w-72 shrink-0 border-l border-slate-800 bg-slate-900 flex flex-col overflow-hidden">
+    <aside className="w-72 max-w-[88vw] h-full shrink-0 border-l border-slate-800 bg-slate-900 flex flex-col overflow-hidden shadow-2xl lg:shadow-none">
       {/* Segmented Inspector Tabs */}
-      <div className="p-2 border-b border-slate-800">
-        <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-950 p-1">
+      <div className="p-2 border-b border-slate-800 flex items-center gap-1.5">
+        <div className="flex-1 grid grid-cols-3 gap-1 rounded-lg bg-slate-950 p-1">
           {(["brush", "layers", "document"] as const).map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => setTab(t)}
-              className={`rounded-md py-1.5 text-xs font-medium capitalize transition-colors whitespace-nowrap ${
+              className={`rounded-md py-1.5 text-xs font-medium capitalize transition-colors whitespace-nowrap touch-manipulation ${
                 tab === t
                   ? "bg-slate-800 text-slate-100"
                   : "text-slate-400 hover:text-slate-200"
@@ -160,6 +163,16 @@ export function InspectorSidebar({
             </button>
           ))}
         </div>
+        {onCloseMobile && (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close inspector panel"
+            className="lg:hidden rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 touch-manipulation"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-5">

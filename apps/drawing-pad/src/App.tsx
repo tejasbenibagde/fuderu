@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CanvasStage } from "./components/CanvasStage";
 import { InspectorSidebar } from "./components/InspectorSidebar";
 import { ToolRail } from "./components/ToolRail";
@@ -8,6 +8,7 @@ import { useFuderuCanvas } from "./hooks/useFuderuCanvas";
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const studio = useFuderuCanvas(canvasRef);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
 
   const docWidth = studio.snapshot?.documentWidth ?? 1200;
   const docHeight = studio.snapshot?.documentHeight ?? 800;
@@ -77,10 +78,11 @@ export function App() {
           break;
         case "escape":
           if (studio.engineRef.current?.isTransforming()) {
-            studio.engineRef.current.cancelTransform();
-            studio.selectTool("brush");
+            studio.cancelTransformSession();
           } else if (studio.engineRef.current?.hasSelection()) {
             studio.engineRef.current.clearSelection();
+          } else if (inspectorOpen) {
+            setInspectorOpen(false);
           }
           break;
       }
@@ -88,7 +90,7 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [studio]);
+  }, [studio, inspectorOpen]);
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
@@ -107,9 +109,11 @@ export function App() {
         onSaveJSON={studio.exportJSON}
         onImportJSON={studio.importJSON}
         onExportPNG={studio.exportPNG}
+        inspectorOpen={inspectorOpen}
+        onToggleInspector={() => setInspectorOpen((open) => !open)}
       />
 
-      <div className="flex-1 min-h-0 flex">
+      <div className="relative flex-1 min-h-0 flex flex-col-reverse md:flex-row">
         <ToolRail
           activeTool={studio.activeTool}
           onSelectTool={studio.selectTool}
@@ -140,43 +144,61 @@ export function App() {
           }}
         />
 
-        <InspectorSidebar
-          activeTool={studio.activeTool}
-          brushState={studio.brushState}
-          shapeOptions={studio.shapeOptions}
-          selectionMode={studio.selectionMode}
-          layers={studio.layers}
-          activeLayerId={activeLayerId}
-          previewTick={studio.previewTick}
-          hasSelection={hasSelection}
-          hasClipboard={hasClipboard}
-          docWidth={docWidth}
-          docHeight={docHeight}
-          onUpdateBrush={studio.updateBrush}
-          onUpdateShapeOptions={studio.setShapeOptions}
-          onSelectionModeChange={studio.setSelectionMode}
-          onLoadBrushTip={studio.loadBrushTip}
-          onClearBrushTip={studio.clearBrushTip}
-          onCreateLayer={studio.createLayer}
-          onSelectLayer={studio.setActiveLayer}
-          onToggleVisibility={studio.toggleLayerVisibility}
-          onToggleAlphaLock={studio.toggleAlphaLock}
-          onToggleLock={studio.toggleLayerLock}
-          onSetLayerOpacity={studio.setLayerOpacity}
-          onSetLayerBlendMode={studio.setLayerBlendMode}
-          onRenameLayer={studio.renameLayer}
-          onMoveLayer={studio.moveLayer}
-          onDuplicateLayer={studio.duplicateLayer}
-          onDeleteLayer={studio.deleteLayer}
-          onClearLayer={studio.clearActiveLayer}
-          onSelectAll={() => studio.engineRef.current?.selectAllSelection()}
-          onInvertSelection={() => studio.engineRef.current?.invertSelection()}
-          onClearSelection={() => studio.engineRef.current?.clearSelection()}
-          onCopy={studio.copySelection}
-          onCut={studio.cutSelection}
-          onPaste={() => studio.pasteClipboard(true)}
-          onResizeDocument={studio.resizeDocument}
-        />
+        {inspectorOpen && (
+          <button
+            type="button"
+            aria-label="Close inspector"
+            onClick={() => setInspectorOpen(false)}
+            className="lg:hidden fixed inset-0 top-14 z-30 bg-slate-950/60"
+          />
+        )}
+
+        <div
+          className={`${
+            inspectorOpen ? "fixed top-14 bottom-0 right-0 z-40 flex" : "hidden"
+          } lg:static lg:flex lg:z-auto shrink-0`}
+        >
+          <InspectorSidebar
+            activeTool={studio.activeTool}
+            brushState={studio.brushState}
+            shapeOptions={studio.shapeOptions}
+            selectionMode={studio.selectionMode}
+            layers={studio.layers}
+            activeLayerId={activeLayerId}
+            previewTick={studio.previewTick}
+            hasSelection={hasSelection}
+            hasClipboard={hasClipboard}
+            docWidth={docWidth}
+            docHeight={docHeight}
+            onCloseMobile={() => setInspectorOpen(false)}
+            onUpdateBrush={studio.updateBrush}
+            onUpdateShapeOptions={studio.setShapeOptions}
+            onSelectionModeChange={studio.setSelectionMode}
+            onLoadBrushTip={studio.loadBrushTip}
+            onClearBrushTip={studio.clearBrushTip}
+            onCreateLayer={studio.createLayer}
+            onSelectLayer={studio.setActiveLayer}
+            onToggleVisibility={studio.toggleLayerVisibility}
+            onToggleAlphaLock={studio.toggleAlphaLock}
+            onToggleLock={studio.toggleLayerLock}
+            onSetLayerOpacity={studio.setLayerOpacity}
+            onSetLayerBlendMode={studio.setLayerBlendMode}
+            onRenameLayer={studio.renameLayer}
+            onMoveLayer={studio.moveLayer}
+            onDuplicateLayer={studio.duplicateLayer}
+            onDeleteLayer={studio.deleteLayer}
+            onClearLayer={studio.clearActiveLayer}
+            onSelectAll={() => studio.engineRef.current?.selectAllSelection()}
+            onInvertSelection={() =>
+              studio.engineRef.current?.invertSelection()
+            }
+            onClearSelection={() => studio.engineRef.current?.clearSelection()}
+            onCopy={studio.copySelection}
+            onCut={studio.cutSelection}
+            onPaste={() => studio.pasteClipboard(true)}
+            onResizeDocument={studio.resizeDocument}
+          />
+        </div>
       </div>
     </div>
   );

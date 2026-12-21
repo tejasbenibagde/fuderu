@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  Stable 1.5.4 canvas drawing engine for the web.
+  Stable 1.6.0 canvas drawing engine for the web.
 </p>
 
 <p align="center">
@@ -23,6 +23,7 @@
 
 ## Features
 
+- **Artist Workflow Essentials (v1.6.0)** – Undoable layer merge & flatten commands (`mergeDown`, `mergeVisible`, `flatten`) with blend-mode compositing and action replay, weighted pointer input stabilization (`stabilizer`), and configurable history depth & stroke coalescing (`maxHistorySize`, `historyCoalescing`).
 - **Artist Tools: Selection, Transformation & Clipboard (v1.5.0 / v1.5.1)** – Marquee and freehand lasso selections (`selectRectangle`, `selectEllipse`, `selectLasso`, `renderSelectionOutline`); floating interactive transformations with move, rotate, scale, and flip (`beginTransform`, `commitTransform`, `renderTransformBox`); cross-layer and cross-document clipboard pipeline (`copy`, `cut`, `paste`, `ClipboardStore`); typed mask caching for scanline fills.
 - **Reactive State & Layer Snapshots (v1.5.1)** – Clean single-argument `Layer` constructor contract, public `canvas.getLayerSnapshots()` returning cached immutable `LayerSnapshot` DTOs, and persistent offscreen stroke canvas reuse.
 - **Reliable Action Replay & Artwork Reset (v1.5.3)** – Synchronous brush point flushing (`Brush.flush()`), stroke commit ordering for dots and multi-point paths, base layer ID preservation across `resetArtwork()`, robust active-layer fallbacks for external action logs, and safe layer management playback.
@@ -38,9 +39,16 @@
 
 ## Release Focus
 
-For Fuderu 1.5.4, the engine resolves transform selection mask persistence, synchronizes selection/transform/alpha-lock state cleanly during `importDocument()`, adds active-layer replay fallbacks for clipboard and transform actions without double-creating pasted layers, fixes npm `"exports"` `"types"` ordering, and exports `ClipboardStore`, `HistoryManager`, `CanvasOptions`, and `LayerOptions` from the root entry point.
+For Fuderu 1.6.0, the engine introduces undoable layer merge & flatten operations (`mergeDown`, `mergeVisible`, `flatten`) with action replay, configurable pointer input stabilization (`stabilizer`), dynamic history depth and optional stroke coalescing (`maxHistorySize`, `historyCoalescing`), plus responsive touch layout hardening, undo-safe transform cancellation, and Playwright E2E coverage in `apps/drawing-pad`.
 
 ## Releases
+
+### 1.6.0
+
+- **Layer Merge & Flatten Commands**: Added `canvas.mergeDown(layerId?)`, `canvas.mergeVisible()`, and `canvas.flatten(backgroundColor?)` with opacity/blend-mode compositing, lock guards, single-step `LayerStackHistoryEntry` undo/redo, and `replayAction()` handlers for `"mergeLayerDown"`, `"mergeVisible"`, and `"flatten"`.
+- **Stroke Input Stabilizer**: Added configurable `stabilizer` (`0..1`, default `0`) on `CanvasOptions` and `BrushConfig` to smooth jittery mouse and stylus input before Bezier interpolation.
+- **Configurable History Depth & Stroke Coalescing**: Exposed `maxHistorySize` and `historyCoalescing` on `CanvasOptions` alongside `HistoryManager.setMaxStackSize()` and exact union-rect coalescing for consecutive brush strokes.
+- **Drawing Pad Hardening & E2E Tests**: Added undo-safe transform cancellation, mobile/tablet drawer and tool-rail responsiveness, and Playwright E2E test specs in `apps/drawing-pad`.
 
 ### 1.5.4
 

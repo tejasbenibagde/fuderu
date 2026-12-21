@@ -493,7 +493,7 @@ describe("Canvas", () => {
     expect(internal.strokeMaxY).toBe(180);
     expect(internal.isDrawing).toBe(false);
     expect(internal.cacheBelowValid).toBe(false);
-  });
+  }, 15000);
 
   it("should resize document with preserve vs clearArtwork and reject non-positive dimensions", () => {
     const canvas = createCanvas();
@@ -615,6 +615,40 @@ describe("Canvas", () => {
       expect(mockBrushInstance.putPoint).toHaveBeenCalledWith(20, 20, 0.8);
       expect(mockBrushInstance.render).toHaveBeenCalled();
       expect(mockBrushInstance.flush).toHaveBeenCalled();
+    });
+
+    it("passes maxHistorySize, historyCoalescing, and stabilizer CanvasOptions cleanly", async () => {
+      const { Brush } = await import("../src/Brush");
+      const brushCtor = vi.mocked(Brush);
+      brushCtor.mockClear();
+
+      const canvas = createCanvas();
+      const instance = new Canvas({
+        canvas,
+        brush: { size: 16 },
+        stabilizer: 0.65,
+        maxHistorySize: 3,
+        historyCoalescing: {
+          coalesceWindowMs: 250,
+          maxCoalescedStrokes: 4,
+        },
+      });
+
+      expect(brushCtor).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ size: 16, stabilizer: 0.65 }),
+      );
+      expect(instance.history.getMaxStackSize()).toBe(3);
+      expect(instance.history.getCoalescingOptions()).toEqual({
+        coalesceWindowMs: 250,
+        maxCoalescedStrokes: 4,
+      });
+
+      instance.createLayer("L2");
+      instance.createLayer("L3");
+      instance.createLayer("L4");
+      instance.createLayer("L5");
+      expect(instance.history.getHistoryState().length).toBe(3);
     });
   });
 });

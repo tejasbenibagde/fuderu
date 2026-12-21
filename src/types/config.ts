@@ -13,6 +13,8 @@ export interface BrushBasicConfig {
   /** 0.00-1.00 or 1.00-infinite (If your computer is great enough XD) */
   spacing: number;
   eraser: boolean;
+  /** 0.00-1.00 pointer input stabilization strength (0 = off, 1 = max smoothing) */
+  stabilizer: number;
 
   rotation?: {
     mode?: "fixed" | "flow" | "random";
@@ -31,6 +33,8 @@ export interface BrushConfig {
   roundness?: number;
   spacing?: number;
   eraser?: boolean;
+  /** 0.00-1.00 pointer input stabilization strength (0 = off, 1 = max smoothing) */
+  stabilizer?: number;
   rotation?: {
     mode?: "fixed" | "flow" | "random";
     offset?: number;

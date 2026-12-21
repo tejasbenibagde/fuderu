@@ -1,10 +1,12 @@
 import type {
   HistoryEntry,
   HistoryEntrySummary,
+  HistoryManagerOptions,
   PushPatchOptions,
 } from "./types/history";
 import type { HistoryState } from "./types/events";
 import type { Layer } from "./Layer";
+import { LayerManager } from "./LayerManager";
 import type { Brush } from "./Brush";
 import type { BlendMode } from "./types/layers";
 
@@ -18,30 +20,123 @@ export interface HistoryContext {
   deleteLayerOnly(layerId: string): void;
   insertLayerOnly(layer: Layer, index: number): void;
   moveLayerOnly(layerId: string, index: number): void;
+  replaceLayersOnly?(layers: Layer[], activeLayerId: string): void;
+}
+
+function blitImageData(
+  dest: ImageData,
+  src: ImageData,
+  offsetX: number,
+  offsetY: number,
+): void {
+  const destW = dest.width;
+  const destH = dest.height;
+  const srcW = src.width;
+  const srcH = src.height;
+  const d = dest.data;
+  const s = src.data;
+
+  for (let row = 0; row < srcH; row++) {
+    const dy = row + offsetY;
+    if (dy < 0 || dy >= destH) continue;
+    for (let col = 0; col < srcW; col++) {
+      const dx = col + offsetX;
+      if (dx < 0 || dx >= destW) continue;
+      const dIdx = (dy * destW + dx) * 4;
+      const sIdx = (row * srcW + col) * 4;
+      d[dIdx] = s[sIdx];
+      d[dIdx + 1] = s[sIdx + 1];
+      d[dIdx + 2] = s[sIdx + 2];
+      d[dIdx + 3] = s[sIdx + 3];
+    }
+  }
 }
 
 export class HistoryManager {
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
   private maxStackSize: number = 30;
+  private coalesceWindowMs: number = 0;
+  private maxCoalescedStrokes: number = 5;
   private context?: HistoryContext;
   public onHistoryChange?: () => void;
 
-  constructor(maxStackSize: number = 30, context?: HistoryContext) {
-    this.maxStackSize = maxStackSize;
+  constructor(
+    maxStackSize: number = 30,
+    context?: HistoryContext,
+    options?: HistoryManagerOptions,
+  ) {
+    this.maxStackSize = Math.max(1, Math.floor(maxStackSize));
     this.context = context;
+    if (options) {
+      this.setCoalescingOptions(options);
+    }
   }
 
   public setContext(context: HistoryContext): void {
     this.context = context;
   }
 
+  public getMaxStackSize(): number {
+    return this.maxStackSize;
+  }
+
+  public setMaxStackSize(size: number): void {
+    this.maxStackSize = Math.max(1, Math.floor(size));
+    if (this.undoStack.length > this.maxStackSize) {
+      this.undoStack.splice(0, this.undoStack.length - this.maxStackSize);
+      this.onHistoryChange?.();
+    }
+  }
+
+  public getCoalescingOptions(): Required<HistoryManagerOptions> {
+    return {
+      coalesceWindowMs: this.coalesceWindowMs,
+      maxCoalescedStrokes: this.maxCoalescedStrokes,
+    };
+  }
+
+  public setCoalescingOptions(options: HistoryManagerOptions): void {
+    if (options.coalesceWindowMs !== undefined) {
+      this.coalesceWindowMs = Math.max(0, options.coalesceWindowMs);
+    }
+    if (options.maxCoalescedStrokes !== undefined) {
+      this.maxCoalescedStrokes = Math.max(
+        1,
+        Math.floor(options.maxCoalescedStrokes),
+      );
+    }
+  }
+
   public push(entry: HistoryEntry): void {
+    if (
+      this.coalesceWindowMs > 0 &&
+      entry instanceof CanvasStateHistoryEntry &&
+      entry.type === "stroke" &&
+      this.undoStack.length > 0
+    ) {
+      const top = this.undoStack[this.undoStack.length - 1];
+      if (
+        top instanceof CanvasStateHistoryEntry &&
+        top.type === "stroke" &&
+        top.canCoalesceWith(
+          entry,
+          this.coalesceWindowMs,
+          this.maxCoalescedStrokes,
+        ) &&
+        top.coalesceWith(entry)
+      ) {
+        this.redoStack = [];
+        this.onHistoryChange?.();
+        return;
+      }
+    }
+
     this.undoStack.push(entry);
     this.redoStack = [];
 
     if (this.undoStack.length > this.maxStackSize) {
-      this.undoStack.shift();
+      this.undoStack.splice(0, this.undoStack.length - this.maxStackSize);
     }
     this.onHistoryChange?.();
   }
@@ -202,6 +297,7 @@ export class HistoryManager {
 export class CanvasStateHistoryEntry implements HistoryEntry {
   public id: string;
   public timestamp: number;
+  public coalescedCount: number = 1;
 
   constructor(
     private layerId: string,
@@ -215,6 +311,62 @@ export class CanvasStateHistoryEntry implements HistoryEntry {
   ) {
     this.id = `hist-${Math.random().toString(36).substring(2, 9)}`;
     this.timestamp = Date.now();
+  }
+
+  public canCoalesceWith(
+    next: CanvasStateHistoryEntry,
+    windowMs: number,
+    maxCoalesced: number,
+  ): boolean {
+    if (this.layerId !== next.layerId) return false;
+    if (this.type !== "stroke" || next.type !== "stroke") return false;
+    if (this.coalescedCount >= maxCoalesced) return false;
+    return next.timestamp - this.timestamp <= windowMs;
+  }
+
+  public coalesceWith(next: CanvasStateHistoryEntry): boolean {
+    const sameBounds =
+      this.x === next.x &&
+      this.y === next.y &&
+      this.beforeData.width === next.beforeData.width &&
+      this.beforeData.height === next.beforeData.height;
+
+    if (sameBounds) {
+      this.afterData = next.afterData;
+      this.timestamp = next.timestamp;
+      this.coalescedCount += 1;
+      return true;
+    }
+
+    const layer = this.context.getLayer(this.layerId);
+    const ctx = layer?.canvas.getContext("2d");
+    if (!ctx) return false;
+
+    const ux = Math.min(this.x, next.x);
+    const uy = Math.min(this.y, next.y);
+    const ur = Math.max(
+      this.x + this.beforeData.width,
+      next.x + next.beforeData.width,
+    );
+    const ub = Math.max(
+      this.y + this.beforeData.height,
+      next.y + next.beforeData.height,
+    );
+    const uw = ur - ux;
+    const uh = ub - uy;
+
+    const unionAfter = ctx.getImageData(ux, uy, uw, uh);
+    const unionBefore = ctx.getImageData(ux, uy, uw, uh);
+    blitImageData(unionBefore, next.beforeData, next.x - ux, next.y - uy);
+    blitImageData(unionBefore, this.beforeData, this.x - ux, this.y - uy);
+
+    this.x = ux;
+    this.y = uy;
+    this.beforeData = unionBefore;
+    this.afterData = unionAfter;
+    this.timestamp = next.timestamp;
+    this.coalescedCount += 1;
+    return true;
   }
 
   getSummary(): HistoryEntrySummary {
@@ -456,6 +608,48 @@ export class MoveLayerHistoryEntry implements HistoryEntry {
 
   redo(): void {
     this.context.moveLayerOnly(this.layerId, this.afterIndex);
+    this.context.renderLayers();
+  }
+}
+
+export class LayerStackHistoryEntry implements HistoryEntry {
+  public id: string;
+  public timestamp: number;
+
+  constructor(
+    private beforeLayers: Layer[],
+    private beforeActiveLayerId: string,
+    private afterLayers: Layer[],
+    private afterActiveLayerId: string,
+    private context: HistoryContext,
+    public description: string = "Merge layers",
+    public type: string = "layer-merge",
+  ) {
+    this.id = `hist-${Math.random().toString(36).substring(2, 9)}`;
+    this.timestamp = Date.now();
+  }
+
+  getSummary(): HistoryEntrySummary {
+    return {
+      id: this.id,
+      type: this.type,
+      description: this.description,
+      timestamp: this.timestamp,
+      layerId: this.afterActiveLayerId,
+    };
+  }
+
+  undo(): void {
+    if (!this.context.replaceLayersOnly) return;
+    const restored = this.beforeLayers.map((l) => LayerManager.cloneLayer(l));
+    this.context.replaceLayersOnly(restored, this.beforeActiveLayerId);
+    this.context.renderLayers();
+  }
+
+  redo(): void {
+    if (!this.context.replaceLayersOnly) return;
+    const restored = this.afterLayers.map((l) => LayerManager.cloneLayer(l));
+    this.context.replaceLayersOnly(restored, this.afterActiveLayerId);
     this.context.renderLayers();
   }
 }

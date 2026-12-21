@@ -6,6 +6,7 @@ import {
   LayerDeletedHistoryEntry,
   LayerPropertyHistoryEntry,
   MoveLayerHistoryEntry,
+  LayerStackHistoryEntry,
   type HistoryContext,
 } from "../src/HistoryManager";
 import { Layer } from "../src/Layer";
@@ -483,6 +484,144 @@ describe("HistoryManager & HistoryEntries", () => {
       expect(context.moveLayerOnly).toHaveBeenCalledWith("l-new", 0);
       moveEntry.redo();
       expect(context.moveLayerOnly).toHaveBeenCalledWith("l-new", 2);
+    });
+
+    it("supports dynamic setMaxStackSize trimming and clamping >= 1", () => {
+      const manager = new HistoryManager(5);
+      const onChange = vi.fn();
+      manager.onHistoryChange = onChange;
+
+      const entries = [1, 2, 3, 4].map(() => ({
+        undo: vi.fn(),
+        redo: vi.fn(),
+      }));
+      entries.forEach((e) => manager.push(e));
+      expect(manager.getMaxStackSize()).toBe(5);
+      onChange.mockClear();
+
+      manager.setMaxStackSize(2);
+      expect(manager.getMaxStackSize()).toBe(2);
+      expect(manager.getHistoryState().length).toBe(2);
+      expect(onChange).toHaveBeenCalledTimes(1);
+
+      manager.undo();
+      expect(entries[3].undo).toHaveBeenCalledTimes(1);
+      manager.undo();
+      expect(entries[2].undo).toHaveBeenCalledTimes(1);
+      expect(manager.canUndo()).toBe(false);
+
+      manager.setMaxStackSize(0);
+      expect(manager.getMaxStackSize()).toBe(1);
+    });
+
+    it("coalesces consecutive strokes within coalesceWindowMs up to maxCoalescedStrokes", () => {
+      const { context, layers } = createMockContext();
+      const layer = new Layer({
+        id: "layer-c",
+        name: "C",
+        width: 40,
+        height: 40,
+      });
+      layers.push(layer);
+      context.setActiveLayer(layer.id);
+
+      const manager = new HistoryManager(10, context, {
+        coalesceWindowMs: 500,
+        maxCoalescedStrokes: 2,
+      });
+      expect(manager.getCoalescingOptions()).toEqual({
+        coalesceWindowMs: 500,
+        maxCoalescedStrokes: 2,
+      });
+
+      // Stroke 1 on rect (0,0,10,10)
+      const b1 = layer.ctx.getImageData(0, 0, 10, 10);
+      layer.ctx.fillStyle = "#ff0000";
+      layer.ctx.fillRect(0, 0, 10, 10);
+      const a1 = layer.ctx.getImageData(0, 0, 10, 10);
+      const e1 = new CanvasStateHistoryEntry(layer.id, b1, a1, context, 0, 0);
+      e1.timestamp = 1000;
+      manager.push(e1);
+
+      // Stroke 2 on overlapping/adjacent rect (5,0,10,10) within window -> coalesces
+      const b2 = layer.ctx.getImageData(5, 0, 10, 10);
+      layer.ctx.fillStyle = "#00ff00";
+      layer.ctx.fillRect(5, 0, 10, 10);
+      const a2 = layer.ctx.getImageData(5, 0, 10, 10);
+      const e2 = new CanvasStateHistoryEntry(layer.id, b2, a2, context, 5, 0);
+      e2.timestamp = 1200;
+      manager.push(e2);
+
+      // Stroke 3 exceeds maxCoalescedStrokes (2) -> stored separately
+      const b3 = layer.ctx.getImageData(20, 0, 10, 10);
+      layer.ctx.fillStyle = "#0000ff";
+      layer.ctx.fillRect(20, 0, 10, 10);
+      const a3 = layer.ctx.getImageData(20, 0, 10, 10);
+      const e3 = new CanvasStateHistoryEntry(layer.id, b3, a3, context, 20, 0);
+      e3.timestamp = 1300;
+      manager.push(e3);
+
+      expect(manager.getHistoryState().length).toBe(2);
+
+      // Undo stroke 3
+      manager.undo();
+      expect(canvasEnv.getPixel(layer.canvas, 22, 2)).toEqual([0, 0, 0, 0]);
+      expect(canvasEnv.getPixel(layer.canvas, 2, 2)).toEqual([255, 0, 0, 255]);
+      expect(canvasEnv.getPixel(layer.canvas, 12, 2)).toEqual([0, 255, 0, 255]);
+
+      // Undo coalesced stroke 1+2 restores full original blank pixels
+      manager.undo();
+      expect(canvasEnv.getPixel(layer.canvas, 2, 2)).toEqual([0, 0, 0, 0]);
+      expect(canvasEnv.getPixel(layer.canvas, 12, 2)).toEqual([0, 0, 0, 0]);
+
+      // Redo coalesced stroke 1+2 restores both strokes
+      manager.redo();
+      expect(canvasEnv.getPixel(layer.canvas, 2, 2)).toEqual([255, 0, 0, 255]);
+      expect(canvasEnv.getPixel(layer.canvas, 12, 2)).toEqual([0, 255, 0, 255]);
+    });
+
+    it("LayerStackHistoryEntry invokes replaceLayersOnly with cloned snapshots on undo/redo", () => {
+      const replaceLayersOnly = vi.fn();
+      const { context } = createMockContext();
+      context.replaceLayersOnly = replaceLayersOnly;
+
+      const beforeLayer = new Layer({
+        id: "l1",
+        name: "L1",
+        width: 10,
+        height: 10,
+      });
+      const afterLayer = new Layer({
+        id: "l1",
+        name: "Merged",
+        width: 10,
+        height: 10,
+      });
+
+      const entry = new LayerStackHistoryEntry(
+        [beforeLayer],
+        "l1",
+        [afterLayer],
+        "l1",
+        context,
+        "Merge down",
+        "layer-merge",
+      );
+
+      expect(entry.getSummary()).toMatchObject({
+        type: "layer-merge",
+        description: "Merge down",
+        layerId: "l1",
+      });
+
+      entry.undo();
+      expect(replaceLayersOnly).toHaveBeenCalledTimes(1);
+      expect(replaceLayersOnly.mock.calls[0][0][0].name).toBe("L1");
+      expect(replaceLayersOnly.mock.calls[0][0][0]).not.toBe(beforeLayer);
+
+      entry.redo();
+      expect(replaceLayersOnly).toHaveBeenCalledTimes(2);
+      expect(replaceLayersOnly.mock.calls[1][0][0].name).toBe("Merged");
     });
   });
 });

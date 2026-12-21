@@ -310,4 +310,164 @@ export class LayerManager {
     this.invalidateSnapshotCache();
     return baseLayer;
   }
+
+  /**
+   * Creates an exact deep clone of a layer including its ID, metadata, and pixel buffer.
+   */
+  static cloneLayer(source: Layer): Layer {
+    const clone = new Layer({
+      id: source.id,
+      name: source.name,
+      width: source.canvas.width,
+      height: source.canvas.height,
+      visible: source.visible,
+      opacity: source.opacity,
+      blendMode: source.blendMode,
+      alphaLock: source.alphaLock,
+      locked: source.locked,
+    });
+    clone.ctx.drawImage(source.canvas, 0, 0);
+    return clone;
+  }
+
+  /**
+   * Merges the specified layer (or active layer) down into the layer immediately beneath it,
+   * honoring the upper layer's opacity and blend mode when visible.
+   */
+  mergeDown(layerId?: LayerId): Layer {
+    const targetId = layerId ?? this.activeLayerId;
+    const upperIndex = this.layers.findIndex((l) => l.id === targetId);
+
+    if (upperIndex === -1) {
+      throw new Error("Layer not found");
+    }
+    if (upperIndex === 0) {
+      throw new Error("Cannot merge down the bottom layer");
+    }
+
+    const upper = this.layers[upperIndex];
+    const lower = this.layers[upperIndex - 1];
+
+    if (upper.locked || lower.locked) {
+      throw new Error("Cannot merge locked layers");
+    }
+
+    if (upper.visible) {
+      lower.ctx.save();
+      lower.ctx.globalAlpha = upper.opacity;
+      lower.ctx.globalCompositeOperation = upper.blendMode;
+      lower.ctx.drawImage(upper.canvas, 0, 0);
+      lower.ctx.restore();
+    }
+
+    this.layers.splice(upperIndex, 1);
+    this.activeLayerId = lower.id;
+    this.invalidateSnapshotCache();
+    return lower;
+  }
+
+  /**
+   * Merges all visible layers into the bottom-most visible layer while preserving
+   * hidden layers in their original stack positions.
+   */
+  mergeVisible(): Layer {
+    const visibleEntries = this.layers
+      .map((layer, index) => ({ layer, index }))
+      .filter((entry) => entry.layer.visible);
+
+    if (visibleEntries.length === 0) {
+      throw new Error("No visible layers to merge");
+    }
+
+    if (visibleEntries.length === 1) {
+      return visibleEntries[0].layer;
+    }
+
+    if (visibleEntries.some((entry) => entry.layer.locked)) {
+      throw new Error("Cannot merge locked layers");
+    }
+
+    const composited = document.createElement("canvas");
+    composited.width = this.width;
+    composited.height = this.height;
+    const cCtx = composited.getContext("2d");
+    if (!cCtx) {
+      throw new Error("Could not create 2D context to merge visible layers");
+    }
+
+    for (const { layer } of visibleEntries) {
+      cCtx.globalAlpha = layer.opacity;
+      cCtx.globalCompositeOperation = layer.blendMode;
+      cCtx.drawImage(layer.canvas, 0, 0);
+    }
+    cCtx.globalAlpha = 1;
+    cCtx.globalCompositeOperation = "source-over";
+
+    const target = visibleEntries[0].layer;
+    target.ctx.clearRect(0, 0, target.canvas.width, target.canvas.height);
+    target.ctx.drawImage(composited, 0, 0);
+    target.setOpacity(1);
+    target.blendMode = "source-over";
+    target.alphaLock = false;
+    target.visible = true;
+
+    const mergedIds = new Set(
+      visibleEntries.slice(1).map((entry) => entry.layer.id),
+    );
+    this.layers = this.layers.filter((l) => !mergedIds.has(l.id));
+    this.activeLayerId = target.id;
+    this.invalidateSnapshotCache();
+    return target;
+  }
+
+  /**
+   * Flattens all visible layers into a single "Background" layer, optionally filling
+   * beneath them with a solid background color. Hidden layers are discarded.
+   */
+  flatten(backgroundColor?: string): Layer {
+    if (this.layers.some((layer) => layer.locked)) {
+      throw new Error("Cannot flatten document with locked layers");
+    }
+
+    const composited = document.createElement("canvas");
+    composited.width = this.width;
+    composited.height = this.height;
+    const cCtx = composited.getContext("2d");
+    if (!cCtx) {
+      throw new Error("Could not create 2D context to flatten layers");
+    }
+
+    if (backgroundColor) {
+      cCtx.fillStyle = backgroundColor;
+      cCtx.fillRect(0, 0, this.width, this.height);
+    }
+
+    for (const layer of this.layers) {
+      if (!layer.visible) continue;
+      cCtx.globalAlpha = layer.opacity;
+      cCtx.globalCompositeOperation = layer.blendMode;
+      cCtx.drawImage(layer.canvas, 0, 0);
+    }
+    cCtx.globalAlpha = 1;
+    cCtx.globalCompositeOperation = "source-over";
+
+    const baseId = this.layers[0]?.id ?? this.initialLayerId;
+    const flattened = new Layer({
+      id: baseId,
+      name: "Background",
+      width: this.width,
+      height: this.height,
+      visible: true,
+      opacity: 1,
+      blendMode: "source-over",
+      alphaLock: false,
+      locked: false,
+    });
+    flattened.ctx.drawImage(composited, 0, 0);
+
+    this.layers = [flattened];
+    this.activeLayerId = flattened.id;
+    this.invalidateSnapshotCache();
+    return flattened;
+  }
 }

@@ -76,6 +76,9 @@ type CanvasAction =
   | DeleteLayerAction
   | MoveLayerAction
   | SetLayerPropertiesAction
+  | MergeLayerDownAction
+  | MergeVisibleLayersAction
+  | FlattenLayersAction
   | DuplicateLayerAction
   | SelectRectangleAction
   | SelectEllipseAction
@@ -109,9 +112,9 @@ interface ReplayOptions {
 
 ---
 
-## Replay Guarantees (v1.5.3)
+## Replay Guarantees (v1.5.3+)
 
 1. **Base Layer ID Preservation**: `resetArtwork()` preserves the canvas's initial base layer UUID instead of generating a random ID, ensuring strokes drawn on the background layer replay seamlessly.
 2. **Synchronous Point Flushing**: `Brush.flush()` is awaited during stroke replay so that multi-point paths and single-dot taps finish rendering before the stroke commits.
-3. **Active Layer Fallback**: If an action targets a layer ID that does not exist in the destination canvas, the engine falls back to `canvas.getActiveLayer()` rather than discarding the stroke.
-4. **Operation Guarding**: Layer deletion, movement, and duplication actions verify target layer existence before executing during replay.
+3. **Active Layer Fallback**: If an action (`stroke`, `floodFill`, shapes, `transform`, `copy`, `cut`) targets a layer ID that does not exist in the destination canvas, the engine falls back to `canvas.getActiveLayer()` rather than discarding the operation (while respecting layer locks on mutating commands).
+4. **Operation Guarding & Paste Deduplication**: Layer deletion, movement, duplication, and merge actions (`mergeLayerDown`, `mergeVisible`, `flatten`) verify target layer existence and lock state during replay, and pasting with `createLayer: true` avoids duplicating the already-recorded `createLayer` action.

@@ -40,7 +40,7 @@ import { CURRENT_VERSION } from "@site/src/constants";
 
 Fuderu is designed for developers who want to build beautiful drawing experiences without the complexity of heavy graphics libraries. Whether you're building a simple sketch pad, a professional annotation tool, or a creative art application, Fuderu gives you the building blocks you need.
 
-Fuderu {CURRENT_VERSION} brings a complete, professional artist workstation to the browser: featuring **Selection Tools** (rectangle, ellipse, freehand lasso, and marching ants), **Floating Interactive Transformations** (move, rotate, scale, and flip with live handles), **Cross-Layer & Cross-Document Clipboard Pipeline** (cut, copy, paste), a serializable **Operation Log & Action Replay Stream API** (`action:record`, `stroke:record`, `replay`), first-class **Document Persistence** with automated schema migrations, layer-level **Alpha Lock** and **Layer Lock**, native scanline **flood fill**, shape primitives, raster text, and typed state event subscriptions.
+Fuderu {CURRENT_VERSION} brings a complete, professional artist workstation to the browser: featuring **Layer Merge & Flatten Commands** (`mergeDown`, `mergeVisible`, `flatten`), **Stroke Input Stabilization** (`stabilizer`), **Configurable History Depth & Stroke Coalescing** (`maxHistorySize`, `historyCoalescing`), **Selection Tools** (rectangle, ellipse, freehand lasso, and marching ants), **Floating Interactive Transformations** (move, rotate, scale, and flip with live handles), **Cross-Layer & Cross-Document Clipboard Pipeline** (cut, copy, paste), a serializable **Operation Log & Action Replay Stream API** (`action:record`, `stroke:record`, `replay`), first-class **Document Persistence** with automated schema migrations, layer-level **Alpha Lock** and **Layer Lock**, native scanline **flood fill**, shape primitives, raster text, and typed state event subscriptions.
 
 ### 🎨 Key Capabilities
 
@@ -68,9 +68,9 @@ Built-in scanline **flood fill** (`floodFill`), vector shape primitives (`drawRe
 
 Subscribe to typed state events (`change`, `stroke:start`, `stroke:end`, `layer:change`, `history:change`, `selection:change`, `transform:start`, `clipboard:copy`) with immutable `getSnapshot()`, and navigate history timeline directly with `canvas.history.goTo(index)` or sparse memory patches.
 
-#### 🎬 Reliable Action Replay Stream & Artwork Reset (v1.5.3)
+#### 🎬 Reliable Action Replay Stream & Artwork Reset (v1.5.3+)
 
-Record every user interaction as a serializable action log and play it back programmatically at adjustable speeds (`canvas.replay()`), with synchronous point flushing (`Brush.flush()`), base layer identity preservation across resets (`canvas.resetArtwork()`), and active layer fallbacks for multiplayer or cross-canvas playback.
+Record every user interaction as a serializable action log and play it back programmatically at adjustable speeds (`canvas.replay()`), with synchronous point flushing (`Brush.flush()`), base layer identity preservation across resets (`canvas.resetArtwork()`), and active-layer fallbacks across strokes, transforms, and clipboard playback.
 
 #### ✨ Smooth Interpolation & Adaptive Spacing
 

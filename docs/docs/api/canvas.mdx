@@ -54,6 +54,12 @@ interface CanvasOptions {
   };
   brush?: BrushConfig;
   pressureSimulation?: boolean;
+  /** Maximum number of undo steps retained in history (default: 30). */
+  maxHistorySize?: number;
+  /** Optional stroke coalescing configuration for HistoryManager. */
+  historyCoalescing?: HistoryManagerOptions;
+  /** Optional pointer input stabilization strength (0 = off, 1 = max smoothing). */
+  stabilizer?: number;
 }
 ```
 
@@ -65,6 +71,9 @@ interface CanvasOptions {
 | `document`           | Optional logical drawing dimensions (width/height in pixels). If not provided, defaults to the canvas element's display size multiplied by `window.devicePixelRatio` |
 | `brush`              | Optional brush configuration                                                                                                                                         |
 | `pressureSimulation` | When `true`, mouse/touch input uses simulated pressure based on movement speed. Defaults to `false`.                                                                 |
+| `maxHistorySize`     | Maximum number of undo steps retained in `canvas.history`. Defaults to `30`.                                                                                         |
+| `historyCoalescing`  | Optional `{ coalesceWindowMs, maxCoalescedStrokes }` settings for coalescing consecutive brush strokes.                                                              |
+| `stabilizer`         | Optional pointer input smoothing strength (`0` to `1`). Overrides `brush.stabilizer` when provided.                                                                  |
 
 ## Defaults
 
@@ -83,8 +92,10 @@ All options are optional except `canvas`. Here are the default values:
     roundness: 1,
     spacing: 0.12,
     eraser: false,
+    stabilizer: 0,
   },
   pressureSimulation: false,
+  maxHistorySize: 30,
 }
 ```
 
@@ -145,6 +156,15 @@ painter.updateLayer(layer.id, {
   blendMode: "screen",
   visible: true,
 });
+
+// Merge the specified (or active) layer down into the layer beneath it
+painter.mergeDown(layer.id);
+
+// Merge all visible layers while keeping hidden layers intact
+painter.mergeVisible();
+
+// Flatten all visible layers into a single "Background" layer (optional fill color)
+painter.flatten("#ffffff");
 ```
 
 ### Blend Modes
@@ -245,6 +265,7 @@ Starting in version 1.1.0, `Canvas` manages a unified history stack via `History
 - **Layer deletions** (`LayerDeletedHistoryEntry`)
 - **Layer reorderings** (`MoveLayerHistoryEntry`)
 - **Layer property changes** such as name, visibility, opacity, and blend modes (`LayerPropertyHistoryEntry`)
+- **Layer merge and flatten operations** (`LayerStackHistoryEntry`)
 
 Because history is managed at the high-level `Canvas` wrapper, **switching the active layer no longer wipes the undo/redo stack**. Users can switch layers freely and still undo/redo their strokes across layers seamlessly.
 
@@ -297,35 +318,35 @@ Clean up event listeners and references.
 
 Fuderu 1.3.0 introduces native document persistence for saving and restoring complete canvas compositions.
 
-### `exportDocument(): DocumentData`
+### `exportDocument(options?: ExportDocumentOptions): Promise<FuderuDocument>`
 
-Serializes the entire canvas document state—including dimensions, version, active layer ID, and pixel data for every layer (as PNG data URLs)—into a structured JSON object:
+Serializes the entire canvas document state—including dimensions, version, active layer ID, and pixel data for every layer (as PNG, JPEG, or WebP data URLs)—into a structured JSON object:
 
 ```ts
-const docData = painter.exportDocument();
+const docData = await painter.exportDocument();
 // Save docData as JSON string to localStorage, server, or file
 ```
 
-### `importDocument(data: DocumentData): void`
+### `importDocument(data: FuderuDocument | unknown): Promise<void>`
 
-Restores the complete canvas state from a serialized `DocumentData` object:
+Restores the complete canvas state from a serialized `FuderuDocument` object—canceling any active transforms, resizing and clearing selection masks, resetting history, and synchronizing `brush.isAlphaLocked` with the restored active layer:
 
 ```ts
-painter.importDocument(docData);
+await painter.importDocument(docData);
 ```
 
-### `exportPNG(options?: { includeBackground?: boolean; backgroundColor?: string }): string`
+### `exportPNG(options?: ExportPNGOptions): Promise<string>`
 
 Renders a flattened composite image of all visible layers and returns a PNG Data URL:
 
 ```ts
 // Export transparent PNG composite
-const pngDataUrl = painter.exportPNG();
+const pngDataUrl = await painter.exportPNG();
 
-// Export with opaque background
-const solidPng = painter.exportPNG({
+// Export with opaque white background
+const solidPng = await painter.exportPNG({
   includeBackground: true,
-  backgroundColor: "#ffffff",
+  quality: 0.92,
 });
 ```
 

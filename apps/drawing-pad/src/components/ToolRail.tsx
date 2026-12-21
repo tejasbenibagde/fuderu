@@ -60,13 +60,15 @@ export function ToolRail({ activeTool, onSelectTool }: ToolRailProps) {
   return (
     <aside
       aria-label="Drawing tools"
-      className="w-14 shrink-0 border-r border-slate-800 bg-slate-900 py-3 flex flex-col items-center gap-3 overflow-y-auto"
+      className="w-full md:w-14 shrink-0 border-t md:border-t-0 md:border-r border-slate-800 bg-slate-900 px-2 py-2 md:px-0 md:py-3 flex flex-row md:flex-col items-center gap-2 md:gap-3 overflow-x-auto md:overflow-x-visible md:overflow-y-auto"
     >
       {TOOL_GROUPS.map((section, idx) => (
         <div
           key={section.group}
-          className={`flex flex-col items-center gap-1.5 ${
-            idx < TOOL_GROUPS.length - 1 ? "border-b border-slate-800 pb-3" : ""
+          className={`flex flex-row md:flex-col items-center gap-1.5 shrink-0 ${
+            idx < TOOL_GROUPS.length - 1
+              ? "border-r pr-2 md:border-r-0 md:pr-0 md:border-b border-slate-800 md:pb-3"
+              : ""
           }`}
         >
           {section.items.map((item) => {
@@ -80,7 +82,7 @@ export function ToolRail({ activeTool, onSelectTool }: ToolRailProps) {
                 aria-pressed={active}
                 title={item.label}
                 onClick={() => onSelectTool(item.id)}
-                className={`h-10 w-10 rounded-lg flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-blue-500 ${
+                className={`h-10 w-10 shrink-0 rounded-lg flex items-center justify-center transition-colors touch-manipulation focus-visible:outline-2 focus-visible:outline-blue-500 ${
                   active
                     ? "bg-blue-600 text-white"
                     : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"

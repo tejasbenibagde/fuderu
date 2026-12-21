@@ -42,8 +42,10 @@ import {
   LayerDeletedHistoryEntry,
   LayerPropertyHistoryEntry,
   MoveLayerHistoryEntry,
+  LayerStackHistoryEntry,
   type HistoryContext,
 } from "./HistoryManager";
+import type { HistoryManagerOptions } from "./types/history";
 import { Selection } from "./Selection";
 import type {
   SelectionMode,
@@ -97,6 +99,20 @@ export interface CanvasOptions {
   };
   brush?: BrushConfig;
   pressureSimulation?: boolean;
+  /**
+   * Maximum number of undo steps retained in history.
+   * @default 30
+   */
+  maxHistorySize?: number;
+  /**
+   * Optional stroke coalescing configuration for HistoryManager.
+   */
+  historyCoalescing?: HistoryManagerOptions;
+  /**
+   * Optional pointer input stabilization strength (0 = off, 1 = max smoothing).
+   * Overrides `brush.stabilizer` when provided.
+   */
+  stabilizer?: number;
 }
 
 export class Canvas implements HistoryContext {
@@ -175,8 +191,17 @@ export class Canvas implements HistoryContext {
     this.mousePressure = new MousePressure();
 
     this.setupCanvas();
-    this.brush = new Brush(this.layers.getActive().canvas, options.brush);
-    this.history = new HistoryManager(30, this);
+    const initialBrushConfig =
+      options.stabilizer !== undefined
+        ? { ...options.brush, stabilizer: options.stabilizer }
+        : options.brush;
+    this.brush = new Brush(this.layers.getActive().canvas, initialBrushConfig);
+    const maxHistory = Math.max(1, Math.floor(options.maxHistorySize ?? 30));
+    this.history = new HistoryManager(
+      maxHistory,
+      this,
+      options.historyCoalescing,
+    );
     this.history.onHistoryChange = () => {
       this.cacheBelowValid = false;
       this.renderLayers();
@@ -1005,6 +1030,139 @@ export class Canvas implements HistoryContext {
     return updated;
   }
 
+  /**
+   * Merges the specified layer (or active layer) down into the layer immediately below it.
+   * Honors upper layer opacity and blend mode when visible, and pushes a single undoable entry.
+   */
+  public mergeDown(layerId?: LayerId): Layer {
+    if (this.isTransforming()) {
+      this.commitTransform();
+    }
+    const targetId = layerId ?? this.layers.getActive().id;
+    const beforeLayers = this.layers
+      .getAll()
+      .map((l) => LayerManager.cloneLayer(l));
+    const beforeActiveId = this.layers.getActive().id;
+
+    const merged = this.layers.mergeDown(targetId);
+    const afterLayers = this.layers
+      .getAll()
+      .map((l) => LayerManager.cloneLayer(l));
+
+    this.brush.loadContext(merged.canvas);
+    this.brush.isAlphaLocked = merged.alphaLock;
+    this.cacheBelowValid = false;
+
+    this.history.push(
+      new LayerStackHistoryEntry(
+        beforeLayers,
+        beforeActiveId,
+        afterLayers,
+        merged.id,
+        this,
+        `Merge layer "${targetId}" down`,
+        "layer-merge",
+      ),
+    );
+
+    this.recordAction({
+      type: "mergeLayerDown",
+      layerId: targetId,
+    });
+
+    return merged;
+  }
+
+  /**
+   * Merges all visible layers into the bottom-most visible layer while keeping hidden
+   * layers intact in their original stack order. Pushes a single undoable history entry
+   * when two or more visible layers are merged.
+   */
+  public mergeVisible(): Layer {
+    if (this.isTransforming()) {
+      this.commitTransform();
+    }
+    const visibleCount = this.layers.getAll().filter((l) => l.visible).length;
+    if (visibleCount <= 1) {
+      return this.layers.mergeVisible();
+    }
+
+    const beforeLayers = this.layers
+      .getAll()
+      .map((l) => LayerManager.cloneLayer(l));
+    const beforeActiveId = this.layers.getActive().id;
+
+    const merged = this.layers.mergeVisible();
+    const afterLayers = this.layers
+      .getAll()
+      .map((l) => LayerManager.cloneLayer(l));
+
+    this.brush.loadContext(merged.canvas);
+    this.brush.isAlphaLocked = merged.alphaLock;
+    this.cacheBelowValid = false;
+
+    this.history.push(
+      new LayerStackHistoryEntry(
+        beforeLayers,
+        beforeActiveId,
+        afterLayers,
+        merged.id,
+        this,
+        "Merge visible layers",
+        "layer-merge",
+      ),
+    );
+
+    this.recordAction({
+      type: "mergeVisible",
+    });
+
+    return merged;
+  }
+
+  /**
+   * Flattens all visible layers into a single "Background" layer, optionally filling
+   * beneath them with a solid background color. Hidden layers are discarded.
+   * Pushes a single undoable history entry restoring the full previous layer stack.
+   */
+  public flatten(backgroundColor?: string): Layer {
+    if (this.isTransforming()) {
+      this.commitTransform();
+    }
+    const beforeLayers = this.layers
+      .getAll()
+      .map((l) => LayerManager.cloneLayer(l));
+    const beforeActiveId = this.layers.getActive().id;
+
+    const flattened = this.layers.flatten(backgroundColor);
+    const afterLayers = this.layers
+      .getAll()
+      .map((l) => LayerManager.cloneLayer(l));
+
+    this.brush.loadContext(flattened.canvas);
+    this.brush.isAlphaLocked = flattened.alphaLock;
+    this.cacheBelowValid = false;
+
+    this.history.push(
+      new LayerStackHistoryEntry(
+        beforeLayers,
+        beforeActiveId,
+        afterLayers,
+        flattened.id,
+        this,
+        "Flatten layers",
+        "layer-flatten",
+      ),
+    );
+
+    this.recordAction({
+      type: "flatten",
+      backgroundColor,
+    });
+
+    return flattened;
+  }
+
   clear(): void {
     const activeLayer = this.layers.getActive();
     if (activeLayer.locked) {
@@ -1109,6 +1267,14 @@ export class Canvas implements HistoryContext {
 
   public moveLayerOnly(layerId: string, index: number): void {
     this.layers.moveLayer(layerId, index);
+    this.cacheBelowValid = false;
+  }
+
+  public replaceLayersOnly(layers: Layer[], activeLayerId: string): void {
+    this.layers.replaceAllLayers(layers, activeLayerId);
+    const active = this.layers.getActive();
+    this.brush.loadContext(active.canvas);
+    this.brush.isAlphaLocked = active.alphaLock;
     this.cacheBelowValid = false;
   }
 
@@ -2192,6 +2358,27 @@ export class Canvas implements HistoryContext {
         case "duplicateLayer": {
           if (this.getLayerById(action.layerId)) {
             this.duplicateLayer(action.layerId);
+          }
+          break;
+        }
+        case "mergeLayerDown": {
+          const all = this.layers.getAll();
+          const idx = all.findIndex((l) => l.id === action.layerId);
+          if (idx > 0 && !all[idx].locked && !all[idx - 1].locked) {
+            this.mergeDown(action.layerId);
+          }
+          break;
+        }
+        case "mergeVisible": {
+          const visible = this.layers.getAll().filter((l) => l.visible);
+          if (visible.length > 0 && !visible.some((l) => l.locked)) {
+            this.mergeVisible();
+          }
+          break;
+        }
+        case "flatten": {
+          if (!this.layers.getAll().some((l) => l.locked)) {
+            this.flatten(action.backgroundColor);
           }
           break;
         }

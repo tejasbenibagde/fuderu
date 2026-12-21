@@ -9,37 +9,57 @@ sidebar_label: History & Snapshots API
 Fuderu's timeline history engine manages sparse memory-efficient bounding box patches, undo/redo stacks, and immutable `CanvasSnapshot` data transfer objects.
 
 ```typescript
-import { HistoryManager } from "fuderu";
-import type { HistoryState, HistoryPatch, CanvasSnapshot } from "fuderu";
+import { HistoryManager, LayerStackHistoryEntry } from "fuderu";
+import type {
+  HistoryState,
+  HistoryEntrySummary,
+  HistoryManagerOptions,
+  CanvasSnapshot,
+} from "fuderu";
 ```
 
 ---
 
 ## Canvas History Methods
 
-### `undo(): boolean`
+### `undo(): void`
 
-Reverts the last action. Returns `true` if an undo was executed.
+Reverts the last history entry on `canvas.history`.
 
-### `redo(): boolean`
+### `redo(): void`
 
-Re-applies the last undone action. Returns `true` if a redo was executed.
+Re-applies the last undone history entry on `canvas.history`.
 
-### `canUndo(): boolean`
+### `canvas.history.canUndo(): boolean` / `canRedo(): boolean`
 
-Returns `true` if undo states exist in the stack.
+Returns whether undo or redo entries are available.
 
-### `canRedo(): boolean`
-
-Returns `true` if redo states exist in the stack.
-
-### `getHistoryState(): HistoryState`
+### `canvas.history.getHistoryState(): HistoryState`
 
 Returns `{ canUndo, canRedo, index, length }`.
 
+### `canvas.history.getMaxStackSize(): number` / `setMaxStackSize(size: number): void`
+
+Reads or updates the maximum undo stack depth (clamped to `>= 1`). Shrinking the limit trims the oldest undo entries immediately.
+
+### `canvas.history.getCoalescingOptions()` / `setCoalescingOptions(options: HistoryManagerOptions)`
+
+Configures non-destructive stroke coalescing for consecutive `"stroke"` entries on the same layer:
+
+- `coalesceWindowMs` (default `0`): Time window in milliseconds within which consecutive strokes merge (`0` disables coalescing).
+- `maxCoalescedStrokes` (default `5`): Maximum number of consecutive strokes combined into one undo entry.
+
 ### `getSnapshot(): CanvasSnapshot`
 
-Returns an immutable, deeply frozen snapshot of complete canvas state.
+Returns an immutable, deeply frozen snapshot of the complete canvas state.
+
+---
+
+## History Entry Types
+
+- `CanvasStateHistoryEntry`: Sparse bounding-box pixel patches for brush strokes, fills, shapes, text, cuts, pastes, and transforms (with exact union-bounds coalescing when enabled).
+- `LayerCreatedHistoryEntry` / `LayerDeletedHistoryEntry` / `MoveLayerHistoryEntry` / `LayerPropertyHistoryEntry`: Undoable layer stack and metadata operations.
+- `LayerStackHistoryEntry`: Full layer stack snapshot used by `mergeDown()`, `mergeVisible()`, and `flatten()` so multi-layer composites undo/redo in a single step.
 
 ---
 
@@ -49,11 +69,10 @@ Returns an immutable, deeply frozen snapshot of complete canvas state.
 
 ```typescript
 interface CanvasSnapshot {
-  readonly id: DocumentId;
-  readonly width: number;
-  readonly height: number;
-  readonly activeLayerId: LayerId;
+  readonly documentWidth: number;
+  readonly documentHeight: number;
   readonly layers: readonly LayerSnapshot[];
+  readonly activeLayerId: LayerId;
   readonly history: HistoryState;
   readonly selection?: SelectionSnapshot | null;
   readonly transform?: TransformSnapshot | null;
@@ -69,5 +88,14 @@ interface HistoryState {
   canRedo: boolean;
   index: number;
   length: number;
+}
+```
+
+### `HistoryManagerOptions`
+
+```typescript
+interface HistoryManagerOptions {
+  coalesceWindowMs?: number;
+  maxCoalescedStrokes?: number;
 }
 ```

@@ -27,3 +27,10 @@ export interface PushPatchOptions {
   y?: number;
   description?: string;
 }
+
+export interface HistoryManagerOptions {
+  /** Time window (ms) within which consecutive strokes on the same layer coalesce (0 disables coalescing). */
+  coalesceWindowMs?: number;
+  /** Maximum number of consecutive strokes merged into a single coalesced history entry. */
+  maxCoalescedStrokes?: number;
+}

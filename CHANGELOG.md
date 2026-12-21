@@ -4,6 +4,24 @@ All notable changes to the **fuderu** drawing library will be documented in this
 
 ---
 
+## [1.6.0] - 2026-12-21
+
+- **Layer Merge & Flatten Commands**:
+  - Added `LayerManager.cloneLayer()`, `mergeDown(layerId?)`, `mergeVisible()`, and `flatten(backgroundColor?)` with full `opacity` and `blendMode` compositing, locked-layer guards, and hidden-layer handling.
+  - Added `Canvas.mergeDown(layerId?)`, `Canvas.mergeVisible()`, and `Canvas.flatten(backgroundColor?)` committing any active transform session, syncing brush context and `isAlphaLocked`, pushing a single undoable `LayerStackHistoryEntry` (`replaceLayersOnly()`), and recording `"mergeLayerDown"`, `"mergeVisible"`, and `"flatten"` actions.
+  - Added `MergeVisibleLayersAction` and `FlattenLayersAction` to `CanvasAction` and wired `"mergeLayerDown"`, `"mergeVisible"`, and `"flatten"` handlers in `Canvas.replayAction()`.
+- **Stroke Input Stabilizer**:
+  - Added `stabilizer` (`0..1`, default `0`) to `BrushBasicConfig`, `BrushConfig`, and `CanvasOptions` with exponential moving average pointer smoothing inside `Brush.putPoint()` prior to Bezier interpolation and automatic reset between strokes.
+- **Configurable History Depth & Stroke Coalescing**:
+  - Added `maxHistorySize` (default `30`, clamped `>= 1`) and `historyCoalescing` (`coalesceWindowMs`, `maxCoalescedStrokes`) to `CanvasOptions` and `HistoryManager`.
+  - Added `HistoryManager.getMaxStackSize()`, `setMaxStackSize()`, `getCoalescingOptions()`, `setCoalescingOptions()`, and exact union-bounds pixel coalescing for consecutive `"stroke"` entries when enabled.
+  - Exported `LayerStackHistoryEntry` and `type HistoryContext` from `src/index.ts`.
+- **Drawing Pad Hardening & E2E Tests (`apps/drawing-pad`)**:
+  - Added undo-safe transform cancellation (undoing or pressing `Escape` cancels an active transform without popping prior history), responsive mobile/tablet tool rail and inspector drawer, touch-friendly transform action bar wrapping, and responsive initial zoom.
+  - Added Playwright E2E configuration (`apps/drawing-pad/playwright.config.ts`), test suite (`apps/drawing-pad/e2e/drawing-pad.spec.ts`), and `"test:e2e"` script while keeping `apps/drawing-pad` pinned to published `fuderu@^1.5.3`.
+- **Unit & Integration Coverage**:
+  - Added `test/LayerMerge.spec.ts` and expanded `test/Brush.spec.ts`, `test/HistoryManager.spec.ts`, and `test/Canvas.spec.ts`. Excluded `apps/**`, `docs/**`, and `playground/**` from `vitest.config.ts`.
+
 ## [1.5.4] - 2026-12-17
 
 - **Transform Selection Mask Fix**:

@@ -116,6 +116,15 @@ export interface MergeLayerDownAction extends BaseAction {
   layerId: LayerId;
 }
 
+export interface MergeVisibleLayersAction extends BaseAction {
+  type: "mergeVisible";
+}
+
+export interface FlattenLayersAction extends BaseAction {
+  type: "flatten";
+  backgroundColor?: string;
+}
+
 export interface DuplicateLayerAction extends BaseAction {
   type: "duplicateLayer";
   layerId: LayerId;
@@ -203,6 +212,8 @@ export type CanvasAction =
   | MoveLayerAction
   | SetLayerPropertiesAction
   | MergeLayerDownAction
+  | MergeVisibleLayersAction
+  | FlattenLayersAction
   | DuplicateLayerAction
   | SelectRectangleAction
   | SelectEllipseAction

@@ -4,6 +4,23 @@ All notable changes to the **fuderu** drawing library will be documented in this
 
 ---
 
+## [1.6.1] - 2026-12-24
+
+- **Electron & Chromium Clipping / History Drift Fixes**:
+  - Updated `Brush.finalizeStroke()` to trigger `render()` when queued points remain and the render loop is idle, preventing stranded final taps and callbacks.
+  - Added `Brush.hasPendingPoints()` and synchronous `Brush.flushSync()` (with `flush()` delegating to `flushSync()`) and tracked `rafId` so `flushSync()` and `resetStrokeState()` cancel orphaned `requestAnimationFrame` loops cleanly.
+  - Added synchronous `flushPendingStroke()` gates in `Canvas` before `handlePointerDown()`, `undo()`, `redo()`, `clear()`, `setActiveLayer()`, `mergeDown()`, `mergeVisible()`, `flatten()`, `resize()`, `setDocumentSize()`, `importDocument()`, `exportDocument()`, `exportPNG()`, and `destroy()`, plus `resetPendingPointerState()` on state-resetting operations.
+  - Fixed `Canvas.commitStroke()` to snapshot brush size and config synchronously at commit time and clamp/skip out-of-bounds patch rectangles via `getPatchBounds()`, preventing corrupted `getImageData` history patches.
+  - Fixed `Canvas.setEraser(enabled)` to keep `brush.config.eraser` synchronized with active eraser state.
+  - Standardized `willReadFrequently` (default `true`) across `Brush`, `Layer`, `LayerManager`, and `Canvas` 2D contexts, added a reusable `mixedCanvas`/`mixedContext` buffer inside `Brush.getMixedCanvas()` with null-guard safety, and added defensive transform/alpha/composite resets across `Brush`, `Layer`, `HistoryManager`, and `Canvas`.
+- **Safer Defaults & CSS Sizing Helpers**:
+  - Added `cssSizing` (`"none" | "exact" | "fit" | "responsive"`, default `"none"`) and `willReadFrequently` options to `CanvasOptions`, plus public `canvas.applyDisplaySize(mode?)` helper.
+  - Normalized canvas, brush, layer, and history patch dimensions to positive integer pixels (warning on non-finite, non-positive, or fractional dimensions) and added a warning when CSS border/padding offsets pointer coordinates.
+  - Exported `type CanvasCssSizing` and `type BrushContextOptions` from `src/index.ts`.
+- **Regression Coverage & Docs**:
+  - Added `test/ElectronClippingRegression.spec.ts` and expanded `test/Brush.spec.ts` and `test/Canvas.spec.ts` (**30 test files / 217 tests**, `91.42%` V8 statement coverage).
+  - Updated `docs/docs/api/canvas.mdx` and `docs/docs/guides/canvas-wrapper.mdx` with `cssSizing`, `willReadFrequently`, `applyDisplaySize()`, and Electron/Chromium troubleshooting guidance.
+
 ## [1.6.0] - 2026-12-21
 
 - **Layer Merge & Flatten Commands**:

@@ -390,7 +390,8 @@ export class CanvasStateHistoryEntry implements HistoryEntry {
     if (!layer) return;
     const ctx = layer.canvas.getContext("2d");
     if (!ctx) return;
-    ctx.putImageData(this.beforeData, this.x, this.y);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.putImageData(this.beforeData, Math.round(this.x), Math.round(this.y));
 
     const active = this.context.getActiveLayer();
     if (active && active.id === this.layerId) {
@@ -404,7 +405,8 @@ export class CanvasStateHistoryEntry implements HistoryEntry {
     if (!layer) return;
     const ctx = layer.canvas.getContext("2d");
     if (!ctx) return;
-    ctx.putImageData(this.afterData, this.x, this.y);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.putImageData(this.afterData, Math.round(this.x), Math.round(this.y));
 
     const active = this.context.getActiveLayer();
     if (active && active.id === this.layerId) {

@@ -16,16 +16,23 @@ const createCanvas = (
   height: number = 0,
 ): HTMLCanvasElement => {
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = Math.max(0, Math.round(width));
+  canvas.height = Math.max(0, Math.round(height));
   return canvas;
 };
 
-const getContext = (canvas: HTMLCanvasElement): CanvasRenderingContext2D => {
+const getContext = (
+  canvas: HTMLCanvasElement,
+  willReadFrequently: boolean = true,
+): CanvasRenderingContext2D => {
   return canvas.getContext("2d", {
-    willReadFrequently: true,
+    willReadFrequently,
   }) as CanvasRenderingContext2D;
 };
+
+export interface BrushContextOptions {
+  willReadFrequently?: boolean;
+}
 
 const defaultBasicConfig: BrushBasicConfig = {
   size: 20,
@@ -59,8 +66,13 @@ export class Brush {
   private transferCanvas?: HTMLCanvasElement;
   private transferContext?: CanvasRenderingContext2D;
 
+  private mixedCanvas?: HTMLCanvasElement;
+  private mixedContext?: CanvasRenderingContext2D;
+
   private shapeCanvas?: HTMLCanvasElement;
   private shapeContext?: CanvasRenderingContext2D;
+
+  private willReadFrequently: boolean = true;
 
   private previousRotationAngle: number = 0;
   private lastProcessedPointForRotation?: PurePoint;
@@ -80,6 +92,7 @@ export class Brush {
   private stabilizedPoint?: { x: number; y: number };
 
   private isRender: boolean = false;
+  private rafId: number | null = null;
 
   private modules: Map<string, Module> = new Map();
 
@@ -107,7 +120,14 @@ export class Brush {
   /** Called after a render frame writes pixels to the target canvas. */
   onRender?: () => void;
 
-  constructor(canvas?: HTMLCanvasElement, config?: BrushConfig) {
+  constructor(
+    canvas?: HTMLCanvasElement,
+    config?: BrushConfig,
+    contextOptions?: BrushContextOptions,
+  ) {
+    if (contextOptions?.willReadFrequently !== undefined) {
+      this.willReadFrequently = contextOptions.willReadFrequently;
+    }
     if (config) this.loadConfig(config);
     if (canvas) this.loadContext(canvas);
   }
@@ -117,7 +137,10 @@ export class Brush {
    * Load the canvas you want to draw
    * @param canvas
    */
-  loadContext(canvas: HTMLCanvasElement) {
+  loadContext(canvas: HTMLCanvasElement, contextOptions?: BrushContextOptions) {
+    if (contextOptions?.willReadFrequently !== undefined) {
+      this.willReadFrequently = contextOptions.willReadFrequently;
+    }
     this.initSourceCanvas(canvas);
     this.initOriCanvas(canvas);
     this.initStrokeCanvas(canvas);
@@ -142,6 +165,9 @@ export class Brush {
       this.oriCanvas.width = this.canvas.width;
       this.oriCanvas.height = this.canvas.height;
     }
+    this.oriContext.setTransform(1, 0, 0, 1, 0, 0);
+    this.oriContext.globalAlpha = 1;
+    this.oriContext.globalCompositeOperation = "source-over";
     this.oriContext.clearRect(
       0,
       0,
@@ -432,6 +458,7 @@ export class Brush {
     this.isRender = true;
 
     const loop = () => {
+      this.rafId = null;
       for (let i = 0; i < this.maxPointsPerFrame; i++) {
         if (this.points.length === 0) break;
         this.draw();
@@ -455,8 +482,9 @@ export class Brush {
 
     const run = () => {
       try {
-        requestAnimationFrame(loop);
+        this.rafId = requestAnimationFrame(loop);
       } catch {
+        this.rafId = null;
         loop();
       }
     };
@@ -465,15 +493,31 @@ export class Brush {
   }
 
   /**
-   * Flushes all currently pending points synchronously or awaits any active animation frame loop
-   * to ensure all points in the queue have been rendered to the canvas.
+   * Returns true when there are queued points, an active render frame, or an
+   * unfinished stroke point awaiting finalization.
    */
-  async flush(): Promise<void> {
+  public hasPendingPoints(): boolean {
+    return (
+      this.points.length > 0 || this.isRender || this.prePoint !== undefined
+    );
+  }
+
+  /**
+   * Synchronously drains all queued points to the target canvas and invokes
+   * any pending stroke callbacks / flush resolvers.
+   */
+  public flushSync(): void {
+    if (this.rafId !== null) {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this.rafId);
+      }
+      this.rafId = null;
+    }
+
     if (this.points.length === 0 && !this.isRender) {
       return;
     }
 
-    // Process remaining points synchronously if needed (e.g., in headless / fast replay environments)
     while (this.points.length > 0) {
       this.draw();
     }
@@ -484,6 +528,14 @@ export class Brush {
     for (const resolve of resolvers) {
       resolve();
     }
+  }
+
+  /**
+   * Flushes all currently pending points synchronously or awaits any active animation frame loop
+   * to ensure all points in the queue have been rendered to the canvas.
+   */
+  async flush(): Promise<void> {
+    this.flushSync();
   }
 
   /**
@@ -527,6 +579,12 @@ export class Brush {
         this.points[this.points.length - 1].callback = callback;
       }
     }
+
+    // Ensure queued end-of-stroke points and callbacks are never stranded if
+    // the render loop already went idle before pointerup/finalizeStroke.
+    if (this.points.length > 0 && !this.isRender) {
+      this.render();
+    }
   }
 
   /**
@@ -536,10 +594,17 @@ export class Brush {
     this.resetStrokeState();
 
     if (this.canvas && this.context) {
+      this.context.setTransform(1, 0, 0, 1, 0, 0);
+      this.context.globalAlpha = 1;
+      this.context.globalCompositeOperation = "source-over";
+      this.context.filter = "none";
       this.context.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
 
     if (this.oriCanvas && this.oriContext) {
+      this.oriContext.setTransform(1, 0, 0, 1, 0, 0);
+      this.oriContext.globalAlpha = 1;
+      this.oriContext.globalCompositeOperation = "source-over";
       this.oriContext.clearRect(
         0,
         0,
@@ -549,6 +614,9 @@ export class Brush {
     }
 
     if (this.strokeCanvas && this.strokeContext) {
+      this.strokeContext.setTransform(1, 0, 0, 1, 0, 0);
+      this.strokeContext.globalAlpha = 1;
+      this.strokeContext.globalCompositeOperation = "source-over";
       this.strokeContext.clearRect(
         0,
         0,
@@ -558,11 +626,26 @@ export class Brush {
     }
 
     if (this.transferCanvas && this.transferContext) {
+      this.transferContext.setTransform(1, 0, 0, 1, 0, 0);
+      this.transferContext.globalAlpha = 1;
+      this.transferContext.globalCompositeOperation = "source-over";
       this.transferContext.clearRect(
         0,
         0,
         this.transferCanvas.width,
         this.transferCanvas.height,
+      );
+    }
+
+    if (this.mixedCanvas && this.mixedContext) {
+      this.mixedContext.setTransform(1, 0, 0, 1, 0, 0);
+      this.mixedContext.globalAlpha = 1;
+      this.mixedContext.globalCompositeOperation = "source-over";
+      this.mixedContext.clearRect(
+        0,
+        0,
+        this.mixedCanvas.width,
+        this.mixedCanvas.height,
       );
     }
   }
@@ -614,26 +697,35 @@ export class Brush {
 
   private initSourceCanvas(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.context = getContext(this.canvas);
+    this.context = getContext(this.canvas, this.willReadFrequently);
   }
 
   private initOriCanvas(canvas: HTMLCanvasElement) {
     this.oriCanvas = createCanvas(canvas.width, canvas.height);
-    this.oriContext = getContext(this.oriCanvas);
+    this.oriContext = getContext(this.oriCanvas, this.willReadFrequently);
     this.oriContext.drawImage(canvas, 0, 0, canvas.width, canvas.height);
   }
 
   private initStrokeCanvas(canvas: HTMLCanvasElement) {
     this.strokeCanvas = createCanvas(canvas.width, canvas.height);
-    this.strokeContext = getContext(this.strokeCanvas);
+    this.strokeContext = getContext(this.strokeCanvas, this.willReadFrequently);
   }
 
   private initTransferCanvasCanvas(canvas: HTMLCanvasElement) {
     this.transferCanvas = createCanvas(canvas.width, canvas.height);
-    this.transferContext = getContext(this.transferCanvas);
+    this.transferContext = getContext(
+      this.transferCanvas,
+      this.willReadFrequently,
+    );
   }
 
   private resetStrokeState() {
+    if (this.rafId !== null) {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this.rafId);
+      }
+      this.rafId = null;
+    }
     this.points = [];
     this.prePoint = void 0;
     this.prePrePoint = void 0;
@@ -871,15 +963,26 @@ export class Brush {
   }
 
   private getMixedCanvas(): [HTMLCanvasElement, CanvasRenderingContext2D] {
-    const tempCanvas = createCanvas(
-      this.strokeCanvas!.width,
-      this.strokeCanvas!.height,
-    );
-    const tempCtx = getContext(tempCanvas);
-    tempCtx.drawImage(this.strokeCanvas!, 0, 0);
+    const w = this.strokeCanvas!.width;
+    const h = this.strokeCanvas!.height;
+    if (!this.mixedCanvas || !this.mixedContext) {
+      this.mixedCanvas = createCanvas(w, h);
+      this.mixedContext = getContext(this.mixedCanvas, this.willReadFrequently);
+    } else if (this.mixedCanvas.width !== w || this.mixedCanvas.height !== h) {
+      this.mixedCanvas.width = w;
+      this.mixedCanvas.height = h;
+    }
 
-    let strokeCanvas = tempCanvas;
-    let strokeContext = tempCtx;
+    if (this.mixedContext) {
+      this.mixedContext.setTransform(1, 0, 0, 1, 0, 0);
+      this.mixedContext.globalAlpha = 1;
+      this.mixedContext.globalCompositeOperation = "source-over";
+      this.mixedContext.clearRect(0, 0, w, h);
+      this.mixedContext.drawImage(this.strokeCanvas!, 0, 0);
+    }
+
+    let strokeCanvas = this.mixedCanvas;
+    let strokeContext = this.mixedContext;
 
     for (const [, module] of this.modules) {
       if (module.onMixinCanvas) {
@@ -900,11 +1003,18 @@ export class Brush {
   private mixin(): void {
     this.assertCanvasReady();
 
+    this.context!.setTransform(1, 0, 0, 1, 0, 0);
+    this.context!.globalAlpha = 1;
+    this.context!.globalCompositeOperation = "source-over";
+    this.context!.filter = "none";
     this.context!.clearRect(0, 0, this.canvas!.width, this.canvas!.height);
     this.context!.drawImage(this.oriCanvas!, 0, 0);
 
     const [strokeCanvas] = this.getMixedCanvas();
 
+    this.transferContext!.setTransform(1, 0, 0, 1, 0, 0);
+    this.transferContext!.globalAlpha = 1;
+    this.transferContext!.globalCompositeOperation = "source-over";
     this.transferContext!.clearRect(
       0,
       0,
@@ -1099,11 +1209,15 @@ export class Brush {
   public resize(width: number, height: number) {
     if (!this.canvas) return;
 
-    this.canvas.width = width;
-    this.canvas.height = height;
+    this.canvas.width = Math.max(1, Math.round(width));
+    this.canvas.height = Math.max(1, Math.round(height));
 
     this.initOriCanvas(this.canvas);
     this.initStrokeCanvas(this.canvas);
     this.initTransferCanvasCanvas(this.canvas);
+    if (this.mixedCanvas) {
+      this.mixedCanvas.width = this.canvas.width;
+      this.mixedCanvas.height = this.canvas.height;
+    }
   }
 }

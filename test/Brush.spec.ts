@@ -430,5 +430,63 @@ describe("Brush", () => {
         pressure: 1,
       });
     });
+
+    it("starts rendering when finalizeStroke queues a final point after render loop goes idle", () => {
+      const rafCallbacks: FrameRequestCallback[] = [];
+      vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+        rafCallbacks.push(cb);
+        return rafCallbacks.length;
+      });
+
+      const canvas = createCanvas(80, 80);
+      const brush = new Brush(canvas, { size: 10, color: "#121826" });
+      const callback = vi.fn();
+
+      // Single tap: putPoint holds prePoint without queuing into points[]
+      brush.putPoint(40, 40, 1);
+      expect(brush.hasPendingPoints()).toBe(true);
+
+      // finalizeStroke must start render() so the tap and callback are never stranded
+      brush.finalizeStroke(callback);
+      expect(rafCallbacks.length).toBeGreaterThan(0);
+
+      // Drain the scheduled animation frame
+      const frame = rafCallbacks.shift()!;
+      frame(16);
+
+      expect(callback).toHaveBeenCalledTimes(1);
+      expect(brush.hasPendingPoints()).toBe(false);
+      expect(canvasEnv.getPixel(canvas, 40, 40)[3]).toBeGreaterThan(0);
+    });
+
+    it("propagates willReadFrequently consistently and reuses mixedCanvas across frames", () => {
+      const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext");
+      const canvas = createCanvas(60, 60);
+      const brush = new Brush(
+        canvas,
+        { size: 8 },
+        { willReadFrequently: false },
+      );
+
+      expect(getContextSpy).toHaveBeenCalledWith("2d", {
+        willReadFrequently: false,
+      });
+
+      brush.putPoint(10, 10, 1);
+      brush.putPoint(40, 40, 1);
+      brush.finalizeStroke();
+      brush.flushSync();
+
+      const internal = brush as unknown as { mixedCanvas?: HTMLCanvasElement };
+      const firstMixed = internal.mixedCanvas;
+      expect(firstMixed).toBeInstanceOf(HTMLCanvasElement);
+
+      brush.putPoint(15, 30, 1);
+      brush.putPoint(45, 20, 1);
+      brush.finalizeStroke();
+      brush.flushSync();
+
+      expect(internal.mixedCanvas).toBe(firstMixed);
+    });
   });
 });

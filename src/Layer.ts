@@ -12,12 +12,14 @@ export interface LayerOptions {
   blendMode?: BlendMode;
   alphaLock?: boolean;
   locked?: boolean;
+  willReadFrequently?: boolean;
 }
 
 export class Layer {
   public readonly id: LayerId;
   public readonly canvas: HTMLCanvasElement;
   public readonly ctx: CanvasRenderingContext2D;
+  public readonly willReadFrequently?: boolean;
 
   private _name: string;
   private _visible: boolean;
@@ -35,12 +37,18 @@ export class Layer {
     this._blendMode = options.blendMode ?? "source-over";
     this._alphaLock = options.alphaLock ?? false;
     this._locked = options.locked ?? false;
+    this.willReadFrequently = options.willReadFrequently;
 
     this.canvas = document.createElement("canvas");
-    this.canvas.width = options.width;
-    this.canvas.height = options.height;
+    this.canvas.width = Math.max(1, Math.round(options.width));
+    this.canvas.height = Math.max(1, Math.round(options.height));
 
-    const ctx = this.canvas.getContext("2d");
+    const ctx =
+      options.willReadFrequently !== undefined
+        ? this.canvas.getContext("2d", {
+            willReadFrequently: options.willReadFrequently,
+          })
+        : this.canvas.getContext("2d");
 
     if (!ctx) {
       throw new Error("Could not create layer context");
@@ -115,11 +123,14 @@ export class Layer {
   }
 
   clear(): void {
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
   }
 
   resize(width: number, height: number): void {
-    if (this.canvas.width === width && this.canvas.height === height) {
+    const nextW = Math.max(1, Math.round(width));
+    const nextH = Math.max(1, Math.round(height));
+    if (this.canvas.width === nextW && this.canvas.height === nextH) {
       return;
     }
 
@@ -133,9 +144,12 @@ export class Layer {
       tempCtx.drawImage(this.canvas, 0, 0);
     }
 
-    this.canvas.width = width;
-    this.canvas.height = height;
+    this.canvas.width = nextW;
+    this.canvas.height = nextH;
 
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.ctx.globalAlpha = 1;
+    this.ctx.globalCompositeOperation = "source-over";
     if (tempCtx) {
       this.ctx.drawImage(tempCanvas, 0, 0);
     }

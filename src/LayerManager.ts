@@ -22,12 +22,17 @@ export interface UpdateLayerOptions {
   locked?: boolean;
 }
 
+export interface LayerManagerOptions {
+  willReadFrequently?: boolean;
+}
+
 export class LayerManager {
   private layers: Layer[] = [];
   private activeLayerId: LayerId | null = null;
   private width: number;
   private height: number;
   private initialLayerId: LayerId;
+  private willReadFrequently?: boolean;
   private cachedSnapshots: readonly LayerSnapshot[] | null = null;
 
   public invalidateSnapshotCache = (): void => {
@@ -47,14 +52,16 @@ export class LayerManager {
     return this.getLayerSnapshots();
   }
 
-  constructor(width: number, height: number) {
-    this.width = width;
-    this.height = height;
+  constructor(width: number, height: number, options?: LayerManagerOptions) {
+    this.width = Math.max(1, Math.round(width));
+    this.height = Math.max(1, Math.round(height));
+    this.willReadFrequently = options?.willReadFrequently;
 
     const baseLayer = new Layer({
       name: "Background",
-      width,
-      height,
+      width: this.width,
+      height: this.height,
+      willReadFrequently: this.willReadFrequently,
     });
 
     this.layers.push(baseLayer);
@@ -99,6 +106,7 @@ export class LayerManager {
       blendMode: layerOptions.blendMode,
       alphaLock: layerOptions.alphaLock,
       locked: layerOptions.locked,
+      willReadFrequently: this.willReadFrequently,
     });
 
     this.layers.push(layer);
@@ -160,6 +168,7 @@ export class LayerManager {
       name: `${source.name} Copy`,
       width: source.canvas.width,
       height: source.canvas.height,
+      willReadFrequently: this.willReadFrequently ?? source.willReadFrequently,
     });
 
     duplicate.ctx.drawImage(source.canvas, 0, 0);
@@ -241,10 +250,10 @@ export class LayerManager {
   }
 
   resize(width: number, height: number): void {
-    this.width = width;
-    this.height = height;
+    this.width = Math.max(1, Math.round(width));
+    this.height = Math.max(1, Math.round(height));
     for (const layer of this.layers) {
-      layer.resize(width, height);
+      layer.resize(this.width, this.height);
     }
     this.invalidateSnapshotCache();
   }
@@ -304,6 +313,7 @@ export class LayerManager {
       name: "Background",
       width: this.width,
       height: this.height,
+      willReadFrequently: this.willReadFrequently,
     });
     this.layers = [baseLayer];
     this.activeLayerId = baseLayer.id;
@@ -325,6 +335,7 @@ export class LayerManager {
       blendMode: source.blendMode,
       alphaLock: source.alphaLock,
       locked: source.locked,
+      willReadFrequently: source.willReadFrequently,
     });
     clone.ctx.drawImage(source.canvas, 0, 0);
     return clone;
@@ -462,6 +473,7 @@ export class LayerManager {
       blendMode: "source-over",
       alphaLock: false,
       locked: false,
+      willReadFrequently: this.willReadFrequently,
     });
     flattened.ctx.drawImage(composited, 0, 0);
 

@@ -60,6 +60,14 @@ interface CanvasOptions {
   historyCoalescing?: HistoryManagerOptions;
   /** Optional pointer input stabilization strength (0 = off, 1 = max smoothing). */
   stabilizer?: number;
+  /** Controls whether Fuderu manages the canvas element's CSS display sizing. */
+  cssSizing?: "none" | "exact" | "fit" | "responsive";
+  /**
+   * Applied consistently across display, layer, and brush offscreen canvases
+   * to avoid mixed GPU/CPU backing-store glitches in Chromium and Electron.
+   * @default true
+   */
+  willReadFrequently?: boolean;
 }
 ```
 
@@ -68,12 +76,14 @@ interface CanvasOptions {
 | Option               | Description                                                                                                                                                          |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `canvas`             | The canvas element or a CSS selector string                                                                                                                          |
-| `document`           | Optional logical drawing dimensions (width/height in pixels). If not provided, defaults to the canvas element's display size multiplied by `window.devicePixelRatio` |
+| `document`           | Optional logical drawing dimensions (width/height in pixels, rounded to positive integers). If omitted, defaults to display size multiplied by `devicePixelRatio`    |
 | `brush`              | Optional brush configuration                                                                                                                                         |
 | `pressureSimulation` | When `true`, mouse/touch input uses simulated pressure based on movement speed. Defaults to `false`.                                                                 |
 | `maxHistorySize`     | Maximum number of undo steps retained in `canvas.history`. Defaults to `30`.                                                                                         |
 | `historyCoalescing`  | Optional `{ coalesceWindowMs, maxCoalescedStrokes }` settings for coalescing consecutive brush strokes.                                                              |
 | `stabilizer`         | Optional pointer input smoothing strength (`0` to `1`). Overrides `brush.stabilizer` when provided.                                                                  |
+| `cssSizing`          | Optional CSS sizing helper: `"none"` (default), `"exact"` (document pixel size), `"fit"` (contain within parent), or `"responsive"` (`100%` width with aspect ratio) |
+| `willReadFrequently` | Passed consistently to all 2D canvas contexts created by `Canvas`. Defaults to `true` to prevent mixed GPU/software tile issues during `getImageData`/`putImageData` |
 
 ## Defaults
 
@@ -96,6 +106,8 @@ All options are optional except `canvas`. Here are the default values:
   },
   pressureSimulation: false,
   maxHistorySize: 30,
+  cssSizing: "none",
+  willReadFrequently: true,
 }
 ```
 
@@ -246,13 +258,13 @@ Resize the internal drawing buffer to match the element's display size.
 Also reinitialises the brush context so the brush's offscreen canvases
 match the new pixel buffer.
 
-### `setDocumentSize(width, height)`
+### `applyDisplaySize(mode?)`
 
-Change the logical document size.
+Applies CSS display sizing rules to align the visible `<canvas>` element with the logical document buffer cleanly (`"none" | "exact" | "fit" | "responsive"`). Also sets `touch-action: none`, `user-select: none`, and safe `box-sizing: content-box` when managing dimensions.
 
-This clears all artwork and resets the undo stack.
-It does NOT change any CSS on the canvas element.
-Sizing the element on screen is the caller's responsibility.
+### `setDocumentSize(width, height, clearArtwork?)`
+
+Change the logical document size (automatically rounded to positive integers). By default preserves existing artwork (lossless crop/pad) and resets the undo stack. Pass `clearArtwork = true` to wipe all artwork as well. When `cssSizing` is not `"none"`, CSS display sizing is automatically re-applied.
 
 ### `undo()`, `redo()`, `clear()`
 

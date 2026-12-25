@@ -85,6 +85,8 @@ function parseCssColor(colorStr: string): [number, number, number, number] {
   return [data[0], data[1], data[2], data[3]];
 }
 
+export type CanvasCssSizing = "none" | "exact" | "fit" | "responsive";
+
 export interface CanvasOptions {
   canvas: HTMLCanvasElement | string;
   /**
@@ -113,6 +115,21 @@ export interface CanvasOptions {
    * Overrides `brush.stabilizer` when provided.
    */
   stabilizer?: number;
+  /**
+   * Controls whether fuderu manages the canvas element's CSS display sizing.
+   * - `"none"` (default): leaves CSS width/height under caller control.
+   * - `"exact"`: sets CSS width/height to exact document pixel dimensions.
+   * - `"fit"`: scales cleanly within its parent while preserving aspect ratio.
+   * - `"responsive"`: fills container width (`100%`) with document aspect ratio.
+   */
+  cssSizing?: CanvasCssSizing;
+  /**
+   * Passed consistently to the display canvas, layer canvases, and brush
+   * offscreen buffers to avoid mixed GPU/CPU backing-store glitches in
+   * Chromium and Electron during repeated `getImageData`/`putImageData` calls.
+   * @default true
+   */
+  willReadFrequently?: boolean;
 }
 
 export class Canvas implements HistoryContext {
@@ -126,6 +143,7 @@ export class Canvas implements HistoryContext {
 
   private isDrawing = false;
   private activePointerId: number | null = null;
+  private pendingStrokeCommit = false;
   private currentStrokeBeforeCanvas: HTMLCanvasElement | null = null;
   private currentStrokeLayerId: LayerId | null = null;
   private strokeMinX = Infinity;
@@ -145,6 +163,9 @@ export class Canvas implements HistoryContext {
   public documentHeight: number;
   /** whether the caller provided an explicit document size */
   private documentProvided: boolean;
+  private cssSizing: CanvasCssSizing;
+  private readonly willReadFrequently: boolean;
+  private warnedBoxModelOffset = false;
 
   /**
    * The underlying pressure simulator.
@@ -180,12 +201,26 @@ export class Canvas implements HistoryContext {
       this.canvas = options.canvas;
     }
 
-    // If the caller provided an explicit document size, honour it.
-    // Otherwise the logical buffer will be initialised to the element's
-    // display size multiplied by devicePixelRatio in setupCanvas().
+    // If the caller provided an explicit document size, honour it (normalized
+    // to positive integers). Otherwise the logical buffer will be initialised
+    // to the element's display size multiplied by devicePixelRatio in setupCanvas().
     this.documentProvided = !!options.document;
-    this.documentWidth = options.document?.width ?? 0;
-    this.documentHeight = options.document?.height ?? 0;
+    this.cssSizing = options.cssSizing ?? "none";
+    this.willReadFrequently = options.willReadFrequently ?? true;
+
+    if (options.document) {
+      this.documentWidth = this.normalizeDimension(
+        options.document.width,
+        "document.width",
+      );
+      this.documentHeight = this.normalizeDimension(
+        options.document.height,
+        "document.height",
+      );
+    } else {
+      this.documentWidth = 0;
+      this.documentHeight = 0;
+    }
 
     this.pressureSimulation = options.pressureSimulation ?? false;
     this.mousePressure = new MousePressure();
@@ -195,7 +230,12 @@ export class Canvas implements HistoryContext {
       options.stabilizer !== undefined
         ? { ...options.brush, stabilizer: options.stabilizer }
         : options.brush;
-    this.brush = new Brush(this.layers.getActive().canvas, initialBrushConfig);
+    this.brush =
+      options.willReadFrequently !== undefined
+        ? new Brush(this.layers.getActive().canvas, initialBrushConfig, {
+            willReadFrequently: this.willReadFrequently,
+          })
+        : new Brush(this.layers.getActive().canvas, initialBrushConfig);
     const maxHistory = Math.max(1, Math.floor(options.maxHistorySize ?? 30));
     this.history = new HistoryManager(
       maxHistory,
@@ -215,9 +255,135 @@ export class Canvas implements HistoryContext {
 
   // Private setup
 
+  private normalizeDimension(value: number, label: string): number {
+    if (!Number.isFinite(value) || value <= 0) {
+      console.warn(
+        `[Canvas] ${label} must be a positive finite number (received ${value}).`,
+      );
+      return 0;
+    }
+    const rounded = Math.max(1, Math.round(value));
+    if (rounded !== value) {
+      console.warn(
+        `[Canvas] ${label} (${value}) was rounded to integer ${rounded}.`,
+      );
+    }
+    return rounded;
+  }
+
+  private get2DContext(
+    canvas: HTMLCanvasElement,
+  ): CanvasRenderingContext2D | null {
+    return canvas.getContext("2d", {
+      willReadFrequently: this.willReadFrequently,
+    });
+  }
+
+  private resetRenderState(ctx: CanvasRenderingContext2D): void {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.filter = "none";
+  }
+
+  private warnIfBoxModelOffsetsPointer(): void {
+    if (
+      this.warnedBoxModelOffset ||
+      typeof window === "undefined" ||
+      typeof window.getComputedStyle !== "function"
+    ) {
+      return;
+    }
+    const style = window.getComputedStyle(this.canvas);
+    const hasOffset =
+      parseFloat(style.paddingTop || "0") > 0 ||
+      parseFloat(style.paddingRight || "0") > 0 ||
+      parseFloat(style.paddingBottom || "0") > 0 ||
+      parseFloat(style.paddingLeft || "0") > 0 ||
+      parseFloat(style.borderTopWidth || "0") > 0 ||
+      parseFloat(style.borderRightWidth || "0") > 0 ||
+      parseFloat(style.borderBottomWidth || "0") > 0 ||
+      parseFloat(style.borderLeftWidth || "0") > 0;
+    if (hasOffset) {
+      this.warnedBoxModelOffset = true;
+      console.warn(
+        "[Canvas] The <canvas> element has CSS padding or border, which can offset pointer coordinates. Consider moving borders/padding to a wrapper element or passing cssSizing.",
+      );
+    }
+  }
+
+  private flushPendingStroke(): void {
+    if (this.pendingStrokeCommit || this.brush?.hasPendingPoints?.()) {
+      this.brush?.flushSync?.();
+    }
+  }
+
+  private resetPendingPointerState(): void {
+    if (
+      this.activePointerId !== null &&
+      typeof this.canvas.hasPointerCapture === "function" &&
+      typeof this.canvas.releasePointerCapture === "function"
+    ) {
+      try {
+        if (this.canvas.hasPointerCapture(this.activePointerId)) {
+          this.canvas.releasePointerCapture(this.activePointerId);
+        }
+      } catch {
+        // Ignore DOMExceptions when capture is already released.
+      }
+    }
+    this.isDrawing = false;
+    this.activePointerId = null;
+    this.currentStrokeLayerId = null;
+    this.currentStrokePoints = [];
+    this.cacheBelowValid = false;
+    this.mousePressure.reset();
+  }
+
+  /**
+   * Applies CSS display sizing rules to align the visible canvas box with the
+   * logical document buffer cleanly.
+   */
+  public applyDisplaySize(mode?: CanvasCssSizing): void {
+    const targetMode = mode ?? this.cssSizing;
+    this.cssSizing = targetMode;
+
+    this.canvas.style.touchAction = "none";
+    this.canvas.style.userSelect = "none";
+
+    if (targetMode === "none") {
+      return;
+    }
+
+    this.canvas.style.display = "block";
+    this.canvas.style.boxSizing = "content-box";
+
+    if (targetMode === "exact") {
+      this.canvas.style.width = `${this.documentWidth}px`;
+      this.canvas.style.height = `${this.documentHeight}px`;
+      this.canvas.style.maxWidth = "";
+      this.canvas.style.maxHeight = "";
+      this.canvas.style.aspectRatio = "";
+    } else if (targetMode === "fit") {
+      this.canvas.style.width = "auto";
+      this.canvas.style.height = "auto";
+      this.canvas.style.maxWidth = "100%";
+      this.canvas.style.maxHeight = "100%";
+      this.canvas.style.aspectRatio = `${this.documentWidth} / ${this.documentHeight}`;
+    } else if (targetMode === "responsive") {
+      this.canvas.style.width = "100%";
+      this.canvas.style.height = "auto";
+      this.canvas.style.maxWidth = "";
+      this.canvas.style.maxHeight = "";
+      this.canvas.style.aspectRatio = `${this.documentWidth} / ${this.documentHeight}`;
+    }
+  }
+
   public renderLayers(): void {
-    const ctx = this.canvas.getContext("2d");
+    const ctx = this.get2DContext(this.canvas);
     if (!ctx) return;
+
+    this.resetRenderState(ctx);
 
     if (this.isDrawing) {
       if (!this.cacheBelowCanvas) {
@@ -237,8 +403,9 @@ export class Canvas implements HistoryContext {
       const activeIndex = allLayers.indexOf(activeLayer);
 
       if (!this.cacheBelowValid) {
-        const bCtx = this.cacheBelowCanvas.getContext("2d");
+        const bCtx = this.get2DContext(this.cacheBelowCanvas);
         if (bCtx) {
+          this.resetRenderState(bCtx);
           bCtx.clearRect(
             0,
             0,
@@ -252,8 +419,7 @@ export class Canvas implements HistoryContext {
             bCtx.globalCompositeOperation = layer.blendMode;
             bCtx.drawImage(layer.canvas, 0, 0);
           }
-          bCtx.globalAlpha = 1;
-          bCtx.globalCompositeOperation = "source-over";
+          this.resetRenderState(bCtx);
         }
         this.cacheBelowValid = true;
       }
@@ -295,8 +461,7 @@ export class Canvas implements HistoryContext {
         }
       }
 
-      ctx.globalAlpha = 1;
-      ctx.globalCompositeOperation = "source-over";
+      this.resetRenderState(ctx);
     } else {
       ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
@@ -316,8 +481,7 @@ export class Canvas implements HistoryContext {
         }
       }
 
-      ctx.globalAlpha = 1;
-      ctx.globalCompositeOperation = "source-over";
+      this.resetRenderState(ctx);
     }
   }
 
@@ -337,7 +501,9 @@ export class Canvas implements HistoryContext {
       this.documentHeight = Math.max(1, Math.round(rect.height * dpr));
     }
 
-    this.layers = new LayerManager(this.documentWidth, this.documentHeight);
+    this.layers = new LayerManager(this.documentWidth, this.documentHeight, {
+      willReadFrequently: this.willReadFrequently,
+    });
     this.initialBaseLayerId = this.layers.getActive().id;
     this.selection = new Selection(this.documentWidth, this.documentHeight);
     this.selection.onSelectionChange = (snap) => {
@@ -351,12 +517,12 @@ export class Canvas implements HistoryContext {
     this.canvas.width = this.documentWidth;
     this.canvas.height = this.documentHeight;
 
-    this.canvas.style.touchAction = "none";
-    this.canvas.style.userSelect = "none";
+    this.applyDisplaySize(this.cssSizing);
+    this.warnIfBoxModelOffsetsPointer();
 
-    const ctx = this.canvas.getContext("2d");
+    const ctx = this.get2DContext(this.canvas);
     if (!ctx) throw new Error("Could not get 2D canvas context");
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.resetRenderState(ctx);
   }
 
   /**
@@ -365,6 +531,9 @@ export class Canvas implements HistoryContext {
    * match the new pixel buffer.
    */
   resize(): void {
+    this.flushPendingStroke();
+    this.resetPendingPointerState();
+
     const rect = this.canvas.getBoundingClientRect();
     const dpr =
       typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
@@ -378,8 +547,8 @@ export class Canvas implements HistoryContext {
     this.canvas.width = this.documentWidth;
     this.canvas.height = this.documentHeight;
 
-    const ctx = this.canvas.getContext("2d");
-    if (ctx) ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const ctx = this.get2DContext(this.canvas);
+    if (ctx) this.resetRenderState(ctx);
 
     // Reload brush context to reinitialise internal canvases
     this.brush.loadContext(this.layers.getActive().canvas);
@@ -623,6 +792,8 @@ export class Canvas implements HistoryContext {
   private handlePointerDown = (e: PointerEvent) => {
     if (this.isDrawing) return;
 
+    this.flushPendingStroke();
+
     const activeLayer = this.layers.getActive();
     if (activeLayer.locked) {
       return;
@@ -655,8 +826,9 @@ export class Canvas implements HistoryContext {
         activeLayer.canvas.width,
         activeLayer.canvas.height,
       );
-      const bCtx = beforeCanvas.getContext("2d");
+      const bCtx = this.get2DContext(beforeCanvas);
       if (bCtx) {
+        this.resetRenderState(bCtx);
         bCtx.clearRect(0, 0, beforeCanvas.width, beforeCanvas.height);
         bCtx.drawImage(activeLayer.canvas, 0, 0);
       }
@@ -715,6 +887,9 @@ export class Canvas implements HistoryContext {
     const points = [...this.currentStrokePoints];
     this.currentStrokePoints = [];
 
+    const brushSize = this.brush.config?.size ?? 10;
+    const brushConfigSnapshot = { ...this.brush.config };
+
     const validMinX = minX === Infinity ? 0 : minX;
     const validMinY = minY === Infinity ? 0 : minY;
     const validMaxX = maxX === -Infinity ? this.documentWidth : maxX;
@@ -727,43 +902,48 @@ export class Canvas implements HistoryContext {
       height: Math.max(0, validMaxY - validMinY),
     };
 
+    this.pendingStrokeCommit = true;
     this.brush.finalizeStroke(() => {
+      this.pendingStrokeCommit = false;
       if (beforeCanvas && layerId) {
         const layer = this.layers.getById(layerId);
         if (layer) {
           const afterCtx = layer.canvas.getContext("2d");
           const beforeCtx = beforeCanvas.getContext("2d");
           if (afterCtx && beforeCtx) {
-            const brushSize = this.brush.config?.size ?? 10;
             const padding = Math.max(50, Math.ceil(brushSize * 3));
-
-            const x1 = Math.max(0, Math.floor(validMinX - padding));
-            const y1 = Math.max(0, Math.floor(validMinY - padding));
-            const x2 = Math.min(
-              this.documentWidth - 1,
-              Math.ceil(validMaxX + padding),
-            );
-            const y2 = Math.min(
-              this.documentHeight - 1,
-              Math.ceil(validMaxY + padding),
+            const patch = this.getPatchBounds(
+              validMinX - padding,
+              validMinY - padding,
+              validMaxX + padding,
+              validMaxY + padding,
             );
 
-            const w = Math.max(1, x2 - x1 + 1);
-            const h = Math.max(1, y2 - y1 + 1);
+            if (patch) {
+              const beforeSubData = beforeCtx.getImageData(
+                patch.x,
+                patch.y,
+                patch.width,
+                patch.height,
+              );
+              const afterSubData = afterCtx.getImageData(
+                patch.x,
+                patch.y,
+                patch.width,
+                patch.height,
+              );
 
-            const beforeSubData = beforeCtx.getImageData(x1, y1, w, h);
-            const afterSubData = afterCtx.getImageData(x1, y1, w, h);
-
-            this.history.push(
-              new CanvasStateHistoryEntry(
-                layerId,
-                beforeSubData,
-                afterSubData,
-                this,
-                x1,
-                y1,
-              ),
-            );
+              this.history.push(
+                new CanvasStateHistoryEntry(
+                  layerId,
+                  beforeSubData,
+                  afterSubData,
+                  this,
+                  patch.x,
+                  patch.y,
+                ),
+              );
+            }
           }
         }
       }
@@ -774,7 +954,7 @@ export class Canvas implements HistoryContext {
           const strokeAction: StrokeAction = {
             type: "stroke",
             layerId,
-            brushConfig: { ...this.brush.config },
+            brushConfig: brushConfigSnapshot,
             points,
           };
           this.recordAction(strokeAction);
@@ -857,6 +1037,7 @@ export class Canvas implements HistoryContext {
   // Public API
 
   public setActiveLayer(layerId: string): void {
+    this.flushPendingStroke();
     this.layers.setActive(layerId);
     this.cacheBelowValid = false;
 
@@ -1035,6 +1216,7 @@ export class Canvas implements HistoryContext {
    * Honors upper layer opacity and blend mode when visible, and pushes a single undoable entry.
    */
   public mergeDown(layerId?: LayerId): Layer {
+    this.flushPendingStroke();
     if (this.isTransforming()) {
       this.commitTransform();
     }
@@ -1079,6 +1261,7 @@ export class Canvas implements HistoryContext {
    * when two or more visible layers are merged.
    */
   public mergeVisible(): Layer {
+    this.flushPendingStroke();
     if (this.isTransforming()) {
       this.commitTransform();
     }
@@ -1126,6 +1309,7 @@ export class Canvas implements HistoryContext {
    * Pushes a single undoable history entry restoring the full previous layer stack.
    */
   public flatten(backgroundColor?: string): Layer {
+    this.flushPendingStroke();
     if (this.isTransforming()) {
       this.commitTransform();
     }
@@ -1164,12 +1348,16 @@ export class Canvas implements HistoryContext {
   }
 
   clear(): void {
+    this.flushPendingStroke();
+    this.resetPendingPointerState();
+
     const activeLayer = this.layers.getActive();
     if (activeLayer.locked) {
       throw new Error("Active layer is locked");
     }
     const ctx = activeLayer.canvas.getContext("2d");
     if (ctx) {
+      this.resetRenderState(ctx);
       let patch = this.getPatchBounds(
         0,
         0,
@@ -1229,10 +1417,14 @@ export class Canvas implements HistoryContext {
   }
 
   undo(): void {
+    this.flushPendingStroke();
+    this.resetPendingPointerState();
     this.history.undo();
   }
 
   redo(): void {
+    this.flushPendingStroke();
+    this.resetPendingPointerState();
     this.history.redo();
   }
 
@@ -1286,6 +1478,9 @@ export class Canvas implements HistoryContext {
   }
   setEraser(enabled: boolean): void {
     this.brush.isEraser = enabled;
+    if (this.brush.config) {
+      this.brush.config.eraser = enabled;
+    }
   }
 
   loadConfig(config: BrushConfig): void {
@@ -1311,25 +1506,37 @@ export class Canvas implements HistoryContext {
    * painter.setDocumentSize(768, 1024, true); // clears all artwork completely, clears undo stack
    */
   setDocumentSize(width: number, height: number, clearArtwork = false): void {
-    if (width <= 0 || height <= 0) {
+    if (
+      !Number.isFinite(width) ||
+      !Number.isFinite(height) ||
+      width <= 0 ||
+      height <= 0
+    ) {
       console.warn("[Canvas] setDocumentSize: width and height must be > 0");
       return;
     }
 
+    this.flushPendingStroke();
+    this.resetPendingPointerState();
+
+    const nextW = this.normalizeDimension(width, "setDocumentSize.width");
+    const nextH = this.normalizeDimension(height, "setDocumentSize.height");
+
     if (clearArtwork) {
       this.layers.clear();
     }
-    this.layers.resize(width, height);
-    this.selection.resize(width, height);
-    this.documentWidth = width;
-    this.documentHeight = height;
+    this.layers.resize(nextW, nextH);
+    this.selection.resize(nextW, nextH);
+    this.documentWidth = nextW;
+    this.documentHeight = nextH;
 
     // Resize the pixel buffer
-    this.canvas.width = width;
-    this.canvas.height = height;
+    this.canvas.width = nextW;
+    this.canvas.height = nextH;
+    this.applyDisplaySize(this.cssSizing);
 
-    const ctx = this.canvas.getContext("2d");
-    if (ctx) ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const ctx = this.get2DContext(this.canvas);
+    if (ctx) this.resetRenderState(ctx);
 
     this.brush.loadContext(this.layers.getActive().canvas);
     this.brush?.setSelectionMask?.(
@@ -1383,6 +1590,7 @@ export class Canvas implements HistoryContext {
   public async exportDocument(
     options?: ExportDocumentOptions,
   ): Promise<FuderuDocument> {
+    this.flushPendingStroke();
     const format = options?.bitmap ?? "png";
     const mimeType = `image/${format}`;
     const quality = options?.quality;
@@ -1485,16 +1693,20 @@ export class Canvas implements HistoryContext {
       this.transformSession = null;
     }
 
-    this.documentWidth = document.width;
-    this.documentHeight = document.height;
+    this.flushPendingStroke();
+    this.resetPendingPointerState();
 
-    this.canvas.width = document.width;
-    this.canvas.height = document.height;
+    this.documentWidth = Math.max(1, Math.round(document.width));
+    this.documentHeight = Math.max(1, Math.round(document.height));
 
-    const ctx = this.canvas.getContext("2d");
-    if (ctx) ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.canvas.width = this.documentWidth;
+    this.canvas.height = this.documentHeight;
+    this.applyDisplaySize(this.cssSizing);
 
-    this.selection.resize(document.width, document.height);
+    const ctx = this.get2DContext(this.canvas);
+    if (ctx) this.resetRenderState(ctx);
+
+    this.selection.resize(this.documentWidth, this.documentHeight);
     if (this.selection.isActive()) {
       this.selection.clear();
     }
@@ -1515,6 +1727,7 @@ export class Canvas implements HistoryContext {
    * Export a flattened composite PNG image of the artwork.
    */
   public async exportPNG(options?: ExportPNGOptions): Promise<string> {
+    this.flushPendingStroke();
     const exportCanvas = document.createElement("canvas");
     exportCanvas.width = this.documentWidth;
     exportCanvas.height = this.documentHeight;
@@ -3178,6 +3391,7 @@ export class Canvas implements HistoryContext {
   }
 
   destroy(): void {
+    this.flushPendingStroke();
     if (this.transformSession && this.transformSession.isActive()) {
       this.cancelTransform();
     }
@@ -3190,8 +3404,8 @@ export class Canvas implements HistoryContext {
     );
     window.removeEventListener("pointerup", this.handlePointerUp);
     this.listeners.clear();
-    this.isDrawing = false;
-    this.activePointerId = null;
+    this.resetPendingPointerState();
+    this.pendingStrokeCommit = false;
 
     if (this.currentStrokeBeforeCanvas) {
       this.currentStrokeBeforeCanvas.width = 0;

@@ -650,5 +650,120 @@ describe("Canvas", () => {
       instance.createLayer("L5");
       expect(instance.history.getHistoryState().length).toBe(3);
     });
+
+    it("applies cssSizing modes and applyDisplaySize helper cleanly", () => {
+      const canvas = createCanvas();
+      const instance = new Canvas({
+        canvas,
+        document: { width: 640, height: 480 },
+        cssSizing: "exact",
+      });
+
+      expect(canvas.style.display).toBe("block");
+      expect(canvas.style.boxSizing).toBe("content-box");
+      expect(canvas.style.width).toBe("640px");
+      expect(canvas.style.height).toBe("480px");
+
+      instance.applyDisplaySize("fit");
+      expect(canvas.style.maxWidth).toBe("100%");
+      expect(canvas.style.maxHeight).toBe("100%");
+      expect(canvas.style.aspectRatio).toBe("640 / 480");
+
+      instance.applyDisplaySize("responsive");
+      expect(canvas.style.width).toBe("100%");
+      expect(canvas.style.height).toBe("auto");
+      expect(canvas.style.aspectRatio).toBe("640 / 480");
+    });
+
+    it("normalizes fractional document dimensions, syncs setEraser config, and passes willReadFrequently", async () => {
+      const { Brush } = await import("../src/Brush");
+      const brushCtor = vi.mocked(Brush);
+      brushCtor.mockClear();
+
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext");
+      const canvas = createCanvas();
+
+      const instance = new Canvas({
+        canvas,
+        document: { width: 320.4, height: 240.6 },
+        willReadFrequently: false,
+      });
+
+      expect(instance.documentWidth).toBe(320);
+      expect(instance.documentHeight).toBe(241);
+      expect(canvas.width).toBe(320);
+      expect(canvas.height).toBe(241);
+      expect(warnSpy).toHaveBeenCalled();
+      expect(getContextSpy).toHaveBeenCalledWith("2d", {
+        willReadFrequently: false,
+      });
+      expect(brushCtor).toHaveBeenCalledWith(expect.anything(), undefined, {
+        willReadFrequently: false,
+      });
+
+      instance.setEraser(true);
+      expect(mockBrushInstance.isEraser).toBe(true);
+      expect((mockBrushInstance.config as { eraser?: boolean }).eraser).toBe(
+        true,
+      );
+      instance.setEraser(false);
+      expect((mockBrushInstance.config as { eraser?: boolean }).eraser).toBe(
+        false,
+      );
+    });
+
+    it("skips inverted out-of-bounds stroke history patches and warns on canvas padding/border", () => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const canvas = createCanvas();
+      canvas.style.border = "4px solid black";
+
+      const instance = new Canvas({
+        canvas,
+        document: { width: 200, height: 200 },
+      });
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("CSS padding or border"),
+      );
+
+      // Stroke completely outside the document bounds must not push a broken patch
+      canvas.dispatchEvent(
+        new PointerEvent("pointerdown", { clientX: 900, clientY: 900 }),
+      );
+      window.dispatchEvent(new PointerEvent("pointerup"));
+
+      expect(instance.history.canUndo()).toBe(false);
+    });
+
+    it("flushes pending strokes before undo, redo, clear, and resets active pointer state on clear", () => {
+      const flushSync = vi.fn();
+      const hasPendingPoints = vi.fn(() => true);
+      Object.assign(mockBrushInstance, { flushSync, hasPendingPoints });
+
+      const canvas = createCanvas();
+      const instance = new Canvas({ canvas });
+
+      canvas.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          clientX: 25,
+          clientY: 25,
+          pointerId: 3,
+        }),
+      );
+      expect(flushSync).toHaveBeenCalledTimes(1);
+
+      instance.clear();
+      expect(flushSync).toHaveBeenCalledTimes(2);
+      expect((instance as unknown as { isDrawing: boolean }).isDrawing).toBe(
+        false,
+      );
+
+      instance.undo();
+      expect(flushSync).toHaveBeenCalledTimes(3);
+
+      instance.redo();
+      expect(flushSync).toHaveBeenCalledTimes(4);
+    });
   });
 });

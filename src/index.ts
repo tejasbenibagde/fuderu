@@ -1,5 +1,5 @@
-export { Canvas, type CanvasOptions } from "./Canvas";
-export { Brush } from "./Brush";
+export { Canvas, type CanvasOptions, type CanvasCssSizing } from "./Canvas";
+export { Brush, type BrushContextOptions } from "./Brush";
 export { Layer, type LayerOptions } from "./Layer";
 export { LayerManager } from "./LayerManager";
 export { Selection } from "./Selection";

@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  Stable 1.6.0 canvas drawing engine for the web.
+  Stable 1.6.1 canvas drawing engine for the web.
 </p>
 
 <p align="center">
@@ -23,6 +23,7 @@
 
 ## Features
 
+- **Reliability & Sizing Helpers (v1.6.1)** – Electron/Chromium clipping and history-drift fixes (synchronous stroke flush gates, `rAF` cancellation, consistent `willReadFrequently: true` contexts, clamped patch bounds, defensive render resets), plus `cssSizing`, `applyDisplaySize()`, and integer dimension normalization.
 - **Artist Workflow Essentials (v1.6.0)** – Undoable layer merge & flatten commands (`mergeDown`, `mergeVisible`, `flatten`) with blend-mode compositing and action replay, weighted pointer input stabilization (`stabilizer`), and configurable history depth & stroke coalescing (`maxHistorySize`, `historyCoalescing`).
 - **Artist Tools: Selection, Transformation & Clipboard (v1.5.0 / v1.5.1)** – Marquee and freehand lasso selections (`selectRectangle`, `selectEllipse`, `selectLasso`, `renderSelectionOutline`); floating interactive transformations with move, rotate, scale, and flip (`beginTransform`, `commitTransform`, `renderTransformBox`); cross-layer and cross-document clipboard pipeline (`copy`, `cut`, `paste`, `ClipboardStore`); typed mask caching for scanline fills.
 - **Reactive State & Layer Snapshots (v1.5.1)** – Clean single-argument `Layer` constructor contract, public `canvas.getLayerSnapshots()` returning cached immutable `LayerSnapshot` DTOs, and persistent offscreen stroke canvas reuse.
@@ -39,9 +40,15 @@
 
 ## Release Focus
 
-For Fuderu 1.6.0, the engine introduces undoable layer merge & flatten operations (`mergeDown`, `mergeVisible`, `flatten`) with action replay, configurable pointer input stabilization (`stabilizer`), dynamic history depth and optional stroke coalescing (`maxHistorySize`, `historyCoalescing`), plus responsive touch layout hardening, undo-safe transform cancellation, and Playwright E2E coverage in `apps/drawing-pad`.
+For Fuderu 1.6.1, this patch release fixes Electron/Chromium canvas clipping and undo/redo drift with synchronous stroke-flush gates, `requestAnimationFrame` cleanup, clamped history patch bounds, `setEraser()` config syncing, consistent `willReadFrequently: true` contexts, and defensive render resets, alongside additive `cssSizing`, `applyDisplaySize()`, and integer dimension normalization helpers.
 
 ## Releases
+
+### 1.6.1
+
+- **Electron & Chromium Clipping / History Fixes**: Fixed idle `finalizeStroke()` rendering, added `flushSync()`/`hasPendingPoints()` with `cancelAnimationFrame` cleanup, gated `undo`/`redo`/`clear`/layer/export calls with synchronous pending-stroke flushes, clamped out-of-bounds patch snapshots, synced `brush.config.eraser` in `setEraser()`, reused `Brush`'s `mixedCanvas`, standardized `willReadFrequently: true` across internal 2D contexts, and reset transforms/alpha/composite modes defensively.
+- **Safer Defaults & CSS Sizing Helpers**: Added `cssSizing` (`"none" | "exact" | "fit" | "responsive"`), `willReadFrequently`, and `canvas.applyDisplaySize(mode?)`, normalized dimensions to positive integers, and warned when CSS border/padding offsets pointer mapping.
+- **Regression Tests & Docs**: Added `test/ElectronClippingRegression.spec.ts` (30 test files / 217 tests) and updated Canvas API & Wrapper docs with Electron/Chromium guidance.
 
 ### 1.6.0
 
@@ -248,7 +255,7 @@ brush.useModule(
 
 ## Status
 
-Fuderu 1.5.4 is the current stable release, providing a complete canvas engine with reliable serializable action replay, selection & floating transform pipelines, cross-document clipboard transfer, artwork reset support, layer controls (including Alpha Lock and Layer Lock), native raster commands, multi-pointer gesture safety, state events, document persistence with lock state serialization, pressure sensitivity, and extensible brush modules.
+Fuderu 1.6.1 is the current stable release, providing a complete canvas engine with Electron/Chromium clipping and history-drift fixes, CSS display sizing helpers (`cssSizing`, `applyDisplaySize()`), layer merge & flatten commands, stroke stabilization, configurable history depth and coalescing, reliable serializable action replay, selection & floating transform pipelines, cross-document clipboard transfer, artwork reset support, layer controls (including Alpha Lock and Layer Lock), native raster commands, multi-pointer gesture safety, state events, document persistence with lock state serialization, pressure sensitivity, and extensible brush modules.
 
 The library is fully verified with robust unit testing via Vitest, browser-style canvas rendering tests, and various local playground environments across multiple web frameworks.
 

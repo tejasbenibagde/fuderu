@@ -56,12 +56,39 @@ Call `resize()` after changing the element's visible size:
 painter.resize();
 ```
 
-Call `setDocumentSize()` to change the logical artwork size. This clears the
-canvas and resets undo history.
+Call `setDocumentSize()` to change the logical artwork size. Existing pixels are preserved by default (pass `true` as the 3rd argument to clear artwork), and undo history is reset.
 
 ```ts
 painter.setDocumentSize(2048, 2048);
 ```
+
+### Automatic CSS Display Sizing
+
+Instead of manually setting both `canvas.width`/`canvas.height` and CSS styles, pass `cssSizing` (or call `painter.applyDisplaySize(mode)`):
+
+```ts
+const painter = new Canvas({
+  canvas: canvasEl,
+  document: { width: 1024, height: 768 },
+  cssSizing: "exact", // or "fit" | "responsive" | "none"
+});
+```
+
+- `"exact"` sets CSS `width` / `height` to match the document pixel dimensions.
+- `"fit"` keeps the canvas contained inside its parent container while preserving aspect ratio.
+- `"responsive"` expands the canvas to `width: 100%` while preserving aspect ratio.
+- Keep CSS `border` and `padding` on a wrapper element rather than directly on `<canvas>` so `getBoundingClientRect()` maps pointer coordinates accurately.
+
+### Electron & Chromium Troubleshooting
+
+`Canvas` uses `willReadFrequently: true` consistently across the display canvas, layer canvases, and brush offscreen buffers by default. This avoids mixed GPU/software backing-store mismatches during repeated `getImageData`/`putImageData` calls (which can appear as clipped or stale rectangular tiles in some Electron/Chromium GPU setups).
+
+If you ever observe rendering artifacts inside Electron:
+
+1. Verify the same page in a regular Chromium browser to isolate Electron GPU driver behavior.
+2. Confirm `willReadFrequently` is left at its default `true`.
+3. Test launching Electron with `app.disableHardwareAcceleration()` if artifacts only occur in Electron.
+4. Keep borders/padding on a container element around `<canvas>`.
 
 ## Pressure
 
